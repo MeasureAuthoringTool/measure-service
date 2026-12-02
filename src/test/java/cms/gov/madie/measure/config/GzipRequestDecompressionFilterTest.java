@@ -118,7 +118,7 @@ class GzipRequestDecompressionFilterTest {
     MockHttpServletRequest request = jsonRequest(JSON.getBytes(StandardCharsets.UTF_8));
     request.addHeader(HttpHeaders.CONTENT_ENCODING, "gzip");
 
-    HttpServletRequest wrapped = filter(request); // no exception here
+    HttpServletRequest wrapped = filter(request);
 
     assertThrows(ZipException.class, wrapped::getInputStream);
   }

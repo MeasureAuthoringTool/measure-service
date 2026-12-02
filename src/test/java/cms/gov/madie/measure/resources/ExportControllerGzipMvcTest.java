@@ -39,7 +39,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-/** MAT-10579 spike: the Excel export endpoint accepts a gzip-compressed request body. */
 @WebMvcTest({ExportController.class})
 @ActiveProfiles("test")
 @Import(SecurityConfigTest.class)
