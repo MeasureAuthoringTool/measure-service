@@ -35,27 +35,27 @@
         <artifactId>ucum</artifactId>
         <version>${org.fhir.ucum.version}</version>
       </dependency>
-      <dependency>
-        <groupId>io.mongock</groupId>
-        <artifactId>mongock-bom</artifactId>
-        <version>5.1.7</version>
-        <type>pom</type>
-        <scope>import</scope>
-      </dependency>
       <!-- END: needed to fix mismatched versions coming from above
 			mongock -->
 
       <!-- Override transitive Jackson 3 version used by spring boot to resolve critical sec vuln-->
       <dependency>
         <groupId>tools.jackson.core</groupId>
-      	<artifactId>jackson-databind</artifactId>
-      	<version>3.1.8</version>
+        <artifactId>jackson-databind</artifactId>
+        <version>3.1.8</version>
       </dependency>
       <!-- Override transitive Jackson 2 version used by okta and hapi-fhir to resolve critical sec vuln-->
       <dependency>
         <groupId>com.fasterxml.jackson.core</groupId>
         <artifactId>jackson-databind</artifactId>
         <version>2.21.8</version>
+      </dependency>
+      <dependency>
+        <groupId>io.mongock</groupId>
+        <artifactId>mongock-bom</artifactId>
+        <version>5.1.7</version>
+        <type>pom</type>
+        <scope>import</scope>
       </dependency>
 
     </dependencies>
