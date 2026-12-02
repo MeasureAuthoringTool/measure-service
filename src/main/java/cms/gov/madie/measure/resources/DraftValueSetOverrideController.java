@@ -21,11 +21,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * Manages the list of value sets for which draft content should be included when a measure's value
- * set expansions are retrieved for a specific manifest. The list belongs to a single measure
- * version.
- */
 @Slf4j
 @RestController
 @RequiredArgsConstructor

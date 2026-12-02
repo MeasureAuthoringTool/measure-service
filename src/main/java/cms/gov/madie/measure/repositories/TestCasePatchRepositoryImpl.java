@@ -36,10 +36,6 @@ public class TestCasePatchRepositoryImpl implements TestCasePatchRepository {
         .findAndModifyValue();
   }
 
-  /**
-   * Patches only the draft value set override list, so the rest of the test case configuration is
-   * left untouched. The nested path is created when the measure has no test case configuration yet.
-   */
   @Override
   public Measure findAndModifyDraftValueSetOverrides(
       List<DraftValueSetOverride> draftValueSetOverrides, String measureId) {
