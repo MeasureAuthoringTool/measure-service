@@ -20,6 +20,8 @@ import java.security.Principal;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
@@ -32,6 +34,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class MeasureReviewControllerTest {
@@ -46,6 +52,41 @@ class MeasureReviewControllerTest {
 
   private Principal principal;
   private MeasureReview review;
+
+  @Test
+  void reviewNoteEndpointsUseTheAuthenticatedUser() {
+    when(principal.getName()).thenReturn("READER");
+    var stamp = java.time.Instant.parse("2026-12-02T00:00:00Z");
+    when(measureReviewService.isReviewNoteRead("m1", stamp, "reader")).thenReturn(true);
+    assertEquals(true, controller.isReviewNoteRead("m1", stamp, principal).getBody());
+    assertEquals(
+        HttpStatus.NO_CONTENT,
+        controller.markReviewNoteRead("m1", stamp, principal).getStatusCode());
+    verify(measureReviewService).markReviewNoteRead("m1", stamp, "reader");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"[]", "[\"\"]", "[null]"})
+  void rejectsInvalidReadIds(String body) throws Exception {
+    MockMvcBuilders.standaloneSetup(controller)
+        .build()
+        .perform(
+            post("/measures/m1/review/comments/read")
+                .principal(() -> "reader")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isBadRequest());
+    org.mockito.Mockito.verifyNoInteractions(measureReviewService);
+  }
+
+  @Test
+  void marksCommentsReadAsAuthenticatedUser() {
+    when(principal.getName()).thenReturn("TEST.User");
+    ResponseEntity<Void> response =
+        controller.markCommentsRead("m1", List.of("comment", "reply"), principal);
+    assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
+    verify(measureReviewService).markCommentsRead("m1", List.of("comment", "reply"), "test.user");
+  }
 
   @BeforeEach
   void setUp() {
