@@ -44,15 +44,20 @@ public class MeasureVersionController extends AbstractMeasureController {
     return ResponseEntity.ok(versionService.createVersion(id, versionType, username, accessToken));
   }
 
-  @PutMapping("/{id}/change-version")
+  @PutMapping("/{id}/correct-version")
   public ResponseEntity<Measure> changeMeasureVersion(
       @PathVariable("id") String id,
       @RequestParam String inCorrectVersion,
       @RequestParam String draftVersion,
       Principal principal) {
     return ResponseEntity.ok(
-        measureVersionRevertService.revertVersion(
-            id, inCorrectVersion, draftVersion, principal.getName().toLowerCase()));
+        measureVersionRevertService.revertToDraftVersion(
+            id,
+            inCorrectVersion,
+            draftVersion,
+            principal.getName().toLowerCase(),
+            null,
+            false));
   }
 
   @GetMapping("/{id}/version")

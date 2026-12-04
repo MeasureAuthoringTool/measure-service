@@ -103,7 +103,7 @@ public class MeasureVersionControllerMvcTest {
   }
 
   @Test
-  public void testChangeVersionReturnsRevertedMeasure() throws Exception {
+  void testChangeVersionReturnsRevertedMeasure() throws Exception {
     Measure revertedMeasure =
         Measure.builder()
             .id("testMeasureId")
@@ -111,13 +111,13 @@ public class MeasureVersionControllerMvcTest {
             .version(Version.parse("1.2.000"))
             .measureMetaData(MeasureMetaData.builder().draft(true).build())
             .build();
-    when(measureVersionRevertService.revertVersion(
-            anyString(), anyString(), anyString(), anyString()))
+    when(measureVersionRevertService.revertToDraftVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenReturn(revertedMeasure);
 
     mockMvc
         .perform(
-            put("/measures/testMeasureId/change-version")
+            put("/measures/testMeasureId/correct-version")
                 .queryParam("inCorrectVersion", "1.3.000")
                 .queryParam("draftVersion", "1.2.000")
                 .with(user(TEST_USER_ID))
@@ -128,18 +128,24 @@ public class MeasureVersionControllerMvcTest {
         .andExpect(jsonPath("$.measureMetaData.draft").value(true));
 
     verify(measureVersionRevertService, times(1))
-        .revertVersion(eq("testMeasureId"), eq("1.3.000"), eq("1.2.000"), eq(TEST_USER_ID));
+        .revertToDraftVersion(
+            eq("testMeasureId"),
+            eq("1.3.000"),
+            eq("1.2.000"),
+            eq(TEST_USER_ID),
+            isNull(),
+            eq(false));
   }
 
   @Test
-  public void testChangeVersionReturnsNotFoundWhenVersionDoesNotMatch() throws Exception {
-    when(measureVersionRevertService.revertVersion(
-            anyString(), anyString(), anyString(), anyString()))
+  void testChangeVersionReturnsNotFoundWhenVersionDoesNotMatch() throws Exception {
+    when(measureVersionRevertService.revertToDraftVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(new ResourceNotFoundException("Measure", "testMeasureId"));
 
     mockMvc
         .perform(
-            put("/measures/testMeasureId/change-version")
+            put("/measures/testMeasureId/correct-version")
                 .queryParam("inCorrectVersion", "9.9.999")
                 .queryParam("draftVersion", "1.2.000")
                 .with(user(TEST_USER_ID))
@@ -149,14 +155,14 @@ public class MeasureVersionControllerMvcTest {
   }
 
   @Test
-  public void testChangeVersionReturnsForbiddenForUnauthorizedUser() throws Exception {
-    when(measureVersionRevertService.revertVersion(
-            anyString(), anyString(), anyString(), anyString()))
+  void testChangeVersionReturnsForbiddenForUnauthorizedUser() throws Exception {
+    when(measureVersionRevertService.revertToDraftVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(new UnauthorizedException("Measure", "testMeasureId", TEST_USER_ID));
 
     mockMvc
         .perform(
-            put("/measures/testMeasureId/change-version")
+            put("/measures/testMeasureId/correct-version")
                 .queryParam("inCorrectVersion", "1.3.000")
                 .queryParam("draftVersion", "1.2.000")
                 .with(user(TEST_USER_ID))
@@ -166,14 +172,14 @@ public class MeasureVersionControllerMvcTest {
   }
 
   @Test
-  public void testChangeVersionReturnsBadRequestForVersionNotLower() throws Exception {
-    when(measureVersionRevertService.revertVersion(
-            anyString(), anyString(), anyString(), anyString()))
+  void testChangeVersionReturnsBadRequestForVersionNotLower() throws Exception {
+    when(measureVersionRevertService.revertToDraftVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(new InvalidRequestException(MeasureVersionRevertService.VERSION_LOWER_ERROR));
 
     mockMvc
         .perform(
-            put("/measures/testMeasureId/change-version")
+            put("/measures/testMeasureId/correct-version")
                 .queryParam("inCorrectVersion", "1.3.000")
                 .queryParam("draftVersion", "1.4.000")
                 .with(user(TEST_USER_ID))
@@ -183,15 +189,15 @@ public class MeasureVersionControllerMvcTest {
   }
 
   @Test
-  public void testChangeVersionReturnsConflictForPreviouslyUsedVersion() throws Exception {
-    when(measureVersionRevertService.revertVersion(
-            anyString(), anyString(), anyString(), anyString()))
+  void testChangeVersionReturnsConflictForPreviouslyUsedVersion() throws Exception {
+    when(measureVersionRevertService.revertToDraftVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(
             new InvalidResourceStateException(MeasureVersionRevertService.VERSION_DUPLICATE_ERROR));
 
     mockMvc
         .perform(
-            put("/measures/testMeasureId/change-version")
+            put("/measures/testMeasureId/correct-version")
                 .queryParam("inCorrectVersion", "1.3.000")
                 .queryParam("draftVersion", "1.1.000")
                 .with(user(TEST_USER_ID))

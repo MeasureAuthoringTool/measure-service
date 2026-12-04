@@ -1,5 +1,6 @@
 package cms.gov.madie.measure.services;
 
+import cms.gov.madie.measure.exceptions.HarpIdMismatchException;
 import cms.gov.madie.measure.exceptions.InvalidRequestException;
 import cms.gov.madie.measure.exceptions.InvalidResourceStateException;
 import cms.gov.madie.measure.exceptions.MeasureNotDraftableException;
@@ -14,6 +15,7 @@ import gov.cms.madie.models.common.Version;
 import gov.cms.madie.models.cqm.CqmMeasure;
 import gov.cms.madie.models.measure.Export;
 import gov.cms.madie.models.measure.Measure;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +35,17 @@ public class MeasureVersionRevertService {
   public static final String VERSION_DUPLICATE_ERROR =
       "New Draft Version # must not be a version that has been used previously for this measure";
 
+  public static final String ADMIN_VERSION_LOWER_ERROR =
+      "New version # must be lower than the intended final version number";
+  public static final String ADMIN_VERSION_DUPLICATE_ERROR =
+      "New version # must not be one that has been used previously for this measure";
+
   private static final Pattern VERSION_FORMAT = Pattern.compile("^\\d+\\.\\d+\\.\\d{3}$");
+
+  private static final Comparator<Version> VERSION_ORDER =
+      Comparator.comparingInt(Version::getMajor)
+          .thenComparingInt(Version::getMinor)
+          .thenComparingInt(Version::getRevisionNumber);
 
   private final MeasureService measureService;
   private final MeasureRepository measureRepository;
@@ -41,8 +53,61 @@ public class MeasureVersionRevertService {
   private final CqmMeasureRepository cqmMeasureRepository;
   private final ActionLogService actionLogService;
 
-  public Measure revertVersion(
-      String id, String inCorrectVersion, String draftVersion, String username) {
+  public Measure revertToDraftVersion(
+      String id,
+      String inCorrectVersion,
+      String draftVersion,
+      String username,
+      String ownerHarpId,
+      boolean isAdmin) {
+    Measure measure = findMeasureAtVersion(id, inCorrectVersion);
+
+    if (isAdmin) {
+      verifyHarpIdMatchesMeasureSetOwner(measure, ownerHarpId);
+    } else {
+      // owner or shared-with user only
+      measureService.verifyAuthorization(username, measure);
+    }
+
+    verifyNoOtherDraftInSet(measure);
+
+    if (draftVersion == null || !VERSION_FORMAT.matcher(draftVersion).matches()) {
+      throw new InvalidRequestException(VERSION_FORMAT_ERROR);
+    }
+    verifyDraftVersionIsLower(
+        inCorrectVersion, draftVersion, isAdmin ? ADMIN_VERSION_LOWER_ERROR : VERSION_LOWER_ERROR);
+    verifyDraftVersionIsUnused(
+        measure, draftVersion, isAdmin ? ADMIN_VERSION_DUPLICATE_ERROR : VERSION_DUPLICATE_ERROR);
+
+    Measure revertedMeasure =
+        applyRevert(
+            id,
+            measure,
+            draftVersion,
+            username,
+            String.format(
+                "Reverted from version %s to %s%s",
+                inCorrectVersion, draftVersion, isAdmin ? " by MADiE Admin" : ""));
+
+    log.info(
+        "{} [{}] reverted measure [{}] from version [{}] to draft version [{}]",
+        isAdmin ? "Admin user" : "User",
+        username,
+        id,
+        inCorrectVersion,
+        draftVersion);
+
+    return revertedMeasure;
+  }
+
+  private void verifyHarpIdMatchesMeasureSetOwner(Measure measure, String harpId) {
+    if (!measure.getMeasureSet().getOwner().equalsIgnoreCase(harpId)) {
+      throw new HarpIdMismatchException(
+          harpId, measure.getMeasureSet().getOwner(), measure.getId());
+    }
+  }
+
+  private Measure findMeasureAtVersion(String id, String inCorrectVersion) {
     Measure measure = measureService.findMeasureById(id);
     if (measure == null || !measure.getVersion().toString().equals(inCorrectVersion)) {
       throw new ResourceNotFoundException(
@@ -50,8 +115,10 @@ public class MeasureVersionRevertService {
               "Could not find Measure with id of %s and / or a version of %s",
               id, inCorrectVersion));
     }
-    measureService.verifyAuthorization(username, measure);
+    return measure;
+  }
 
+  private void verifyNoOtherDraftInSet(Measure measure) {
     List<Measure> draftsInSet =
         measureRepository.findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(
             List.of(measure.getMeasureSetId()), true, true);
@@ -60,19 +127,30 @@ public class MeasureVersionRevertService {
       throw new MeasureNotDraftableException(
           measure.getId(), "Only one draft is permitted per measure.");
     }
+  }
 
-    if (draftVersion == null || !VERSION_FORMAT.matcher(draftVersion).matches()) {
-      throw new InvalidRequestException(VERSION_FORMAT_ERROR);
+  private void verifyDraftVersionIsLower(
+      String inCorrectVersion, String draftVersion, String error) {
+    if (VERSION_ORDER.compare(Version.parse(draftVersion), Version.parse(inCorrectVersion)) >= 0) {
+      throw new InvalidRequestException(error);
     }
+  }
 
-    if (!isLessThan(inCorrectVersion, draftVersion)) {
-      throw new InvalidRequestException(VERSION_LOWER_ERROR);
+  private void verifyDraftVersionIsUnused(Measure measure, String draftVersion, String error) {
+    Version requestedVersion = Version.parse(draftVersion);
+    boolean alreadyUsed =
+        measureRepository.findAllByMeasureSetIdAndActive(measure.getMeasureSetId(), true).stream()
+            .anyMatch(
+                candidate ->
+                    candidate.getVersion() != null
+                        && VERSION_ORDER.compare(requestedVersion, candidate.getVersion()) == 0);
+    if (alreadyUsed) {
+      throw new InvalidResourceStateException(error);
     }
+  }
 
-    if (isVersionAlreadyAssociated(measure.getMeasureSetId(), draftVersion)) {
-      throw new InvalidResourceStateException(VERSION_DUPLICATE_ERROR);
-    }
-
+  private Measure applyRevert(
+      String id, Measure measure, String draftVersion, String username, String auditMessage) {
     Version newDraftVersion = Version.parse(draftVersion);
     measure.setCql(
         measure
@@ -90,46 +168,14 @@ public class MeasureVersionRevertService {
     Measure revertedMeasure = measureRepository.save(measure);
 
     actionLogService.logAction(
-        measure.getId(),
-        Measure.class,
-        ActionType.VERSION_REVERT,
-        username,
-        String.format("Reverted from version %s to %s", inCorrectVersion, draftVersion));
-
-    log.info(
-        "User [{}] reverted measure [{}] from version [{}] to draft version [{}]",
-        username,
-        id,
-        inCorrectVersion,
-        draftVersion);
+        measure.getId(), Measure.class, ActionType.VERSION_REVERT, username, auditMessage);
 
     return revertedMeasure;
   }
 
-  private boolean isVersionAlreadyAssociated(String measureSetId, String draftVersion) {
-    return measureRepository.findAllByMeasureSetIdAndActive(measureSetId, true).stream()
-        .anyMatch(measure -> measure.getVersion().toString().equals(draftVersion));
-  }
-
-  private boolean isLessThan(String currentVersion, String draftVersion) {
-    String[] currentParts = currentVersion.split("\\.");
-    String[] draftParts = draftVersion.split("\\.");
-    int length = Math.max(currentParts.length, draftParts.length);
-
-    for (int i = 0; i < length; i++) {
-      int currentPart = i < currentParts.length ? Integer.parseInt(currentParts[i]) : 0;
-      int draftPart = i < draftParts.length ? Integer.parseInt(draftParts[i]) : 0;
-
-      if (draftPart < currentPart) {
-        return true;
-      } else if (draftPart > currentPart) {
-        return false;
-      }
-    }
-    return false;
-  }
-
   private void deleteRelevantPackageData(String id, Measure measure) {
+    // QI-Core measure: delete the export
+    // QDM measure: delete the export and the cqmMeasure
     Export export = exportRepository.findByMeasureId(id).orElse(null);
     if (export != null) {
       exportRepository.delete(export);
