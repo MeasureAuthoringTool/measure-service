@@ -92,7 +92,7 @@ class MeasureVersionRevertServiceTest {
   @Test
   void revertsVersionToDraftAndLogsTheAction() {
     Measure reverted =
-        measureVersionRevertService.revertToDraftVersion(
+        measureVersionRevertService.correctMeasureVersion(
             MEASURE_ID, "3.2.003", "3.1.999", USERNAME, null, false);
 
     assertEquals("3.1.999", reverted.getVersion().toString());
@@ -119,7 +119,7 @@ class MeasureVersionRevertServiceTest {
     assertThrows(
         ResourceNotFoundException.class,
         () ->
-            measureVersionRevertService.revertToDraftVersion(
+            measureVersionRevertService.correctMeasureVersion(
                 MEASURE_ID, "3.2.003", "3.1.999", USERNAME, null, false));
     verify(measureRepository, never()).save(any(Measure.class));
     verifyNoInteractions(actionLogService);
@@ -130,7 +130,7 @@ class MeasureVersionRevertServiceTest {
     assertThrows(
         ResourceNotFoundException.class,
         () ->
-            measureVersionRevertService.revertToDraftVersion(
+            measureVersionRevertService.correctMeasureVersion(
                 MEASURE_ID, "9.9.999", "3.1.999", USERNAME, null, false));
     verify(measureRepository, never()).save(any(Measure.class));
   }
@@ -144,7 +144,7 @@ class MeasureVersionRevertServiceTest {
     assertThrows(
         UnauthorizedException.class,
         () ->
-            measureVersionRevertService.revertToDraftVersion(
+            measureVersionRevertService.correctMeasureVersion(
                 MEASURE_ID, "3.2.003", "3.1.999", "other.user", null, false));
     verify(measureRepository, never()).save(any(Measure.class));
   }
@@ -159,7 +159,7 @@ class MeasureVersionRevertServiceTest {
     assertThrows(
         MeasureNotDraftableException.class,
         () ->
-            measureVersionRevertService.revertToDraftVersion(
+            measureVersionRevertService.correctMeasureVersion(
                 MEASURE_ID, "3.2.003", "3.1.999", USERNAME, null, false));
     verify(measureRepository, never()).save(any(Measure.class));
   }
@@ -170,7 +170,7 @@ class MeasureVersionRevertServiceTest {
         assertThrows(
             InvalidRequestException.class,
             () ->
-                measureVersionRevertService.revertToDraftVersion(
+                measureVersionRevertService.correctMeasureVersion(
                     MEASURE_ID, "3.2.003", "3.1.99", USERNAME, null, false));
     assertEquals(MeasureVersionRevertService.VERSION_FORMAT_ERROR, exception.getMessage());
   }
@@ -181,7 +181,7 @@ class MeasureVersionRevertServiceTest {
         assertThrows(
             InvalidRequestException.class,
             () ->
-                measureVersionRevertService.revertToDraftVersion(
+                measureVersionRevertService.correctMeasureVersion(
                     MEASURE_ID, "3.2.003", "3.2.003", USERNAME, null, false));
     assertEquals(MeasureVersionRevertService.VERSION_LOWER_ERROR, exception.getMessage());
   }
@@ -201,7 +201,7 @@ class MeasureVersionRevertServiceTest {
         assertThrows(
             InvalidResourceStateException.class,
             () ->
-                measureVersionRevertService.revertToDraftVersion(
+                measureVersionRevertService.correctMeasureVersion(
                     MEASURE_ID, "3.2.003", "3.1.999", USERNAME, null, false));
     assertEquals(MeasureVersionRevertService.VERSION_DUPLICATE_ERROR, exception.getMessage());
   }
@@ -211,7 +211,7 @@ class MeasureVersionRevertServiceTest {
     Export export = Export.builder().id("export-id").measureId(MEASURE_ID).build();
     when(exportRepository.findByMeasureId(MEASURE_ID)).thenReturn(Optional.of(export));
 
-    measureVersionRevertService.revertToDraftVersion(
+    measureVersionRevertService.correctMeasureVersion(
         MEASURE_ID, "3.2.003", "3.1.999", USERNAME, null, false);
 
     verify(exportRepository, times(1)).delete(export);
@@ -227,7 +227,7 @@ class MeasureVersionRevertServiceTest {
     when(cqmMeasureRepository.findByHqmfSetIdAndHqmfVersionNumber(eq(MEASURE_SET_ID), any()))
         .thenReturn(cqmMeasure);
 
-    measureVersionRevertService.revertToDraftVersion(
+    measureVersionRevertService.correctMeasureVersion(
         MEASURE_ID, "3.2.003", "3.1.999", USERNAME, null, false);
 
     verify(exportRepository, times(1)).delete(export);
@@ -237,7 +237,7 @@ class MeasureVersionRevertServiceTest {
   @Test
   void revertsVersionAsAdminAndLogsTheActionWithTheAdminSuffix() {
     Measure reverted =
-        measureVersionRevertService.revertToDraftVersion(
+        measureVersionRevertService.correctMeasureVersion(
             MEASURE_ID, "3.2.003", "3.1.999", "admin.user", USERNAME, true);
 
     assertEquals("3.1.999", reverted.getVersion().toString());
@@ -263,7 +263,7 @@ class MeasureVersionRevertServiceTest {
     assertThrows(
         HarpIdMismatchException.class,
         () ->
-            measureVersionRevertService.revertToDraftVersion(
+            measureVersionRevertService.correctMeasureVersion(
                 MEASURE_ID, "3.2.003", "3.1.999", "admin.user", "someone.else", true));
 
     verify(measureRepository, never()).save(any(Measure.class));
@@ -275,7 +275,7 @@ class MeasureVersionRevertServiceTest {
     assertThrows(
         ResourceNotFoundException.class,
         () ->
-            measureVersionRevertService.revertToDraftVersion(
+            measureVersionRevertService.correctMeasureVersion(
                 MEASURE_ID, "9.9.999", "3.1.999", "admin.user", USERNAME, true));
   }
 
@@ -288,7 +288,7 @@ class MeasureVersionRevertServiceTest {
     assertThrows(
         MeasureNotDraftableException.class,
         () ->
-            measureVersionRevertService.revertToDraftVersion(
+            measureVersionRevertService.correctMeasureVersion(
                 MEASURE_ID, "3.2.003", "3.1.999", "admin.user", USERNAME, true));
   }
 
@@ -298,7 +298,7 @@ class MeasureVersionRevertServiceTest {
         assertThrows(
             InvalidRequestException.class,
             () ->
-                measureVersionRevertService.revertToDraftVersion(
+                measureVersionRevertService.correctMeasureVersion(
                     MEASURE_ID, "3.2.003", "3.2.004", "admin.user", USERNAME, true));
 
     assertEquals(MeasureVersionRevertService.ADMIN_VERSION_LOWER_ERROR, exception.getMessage());
@@ -319,7 +319,7 @@ class MeasureVersionRevertServiceTest {
         assertThrows(
             InvalidResourceStateException.class,
             () ->
-                measureVersionRevertService.revertToDraftVersion(
+                measureVersionRevertService.correctMeasureVersion(
                     MEASURE_ID, "3.2.003", "3.1.999", "admin.user", USERNAME, true));
 
     assertEquals(MeasureVersionRevertService.ADMIN_VERSION_DUPLICATE_ERROR, exception.getMessage());
@@ -333,7 +333,7 @@ class MeasureVersionRevertServiceTest {
           assertThrows(
               InvalidRequestException.class,
               () ->
-                  measureVersionRevertService.revertToDraftVersion(
+                  measureVersionRevertService.correctMeasureVersion(
                       MEASURE_ID, "3.2.003", "3.1.9", "admin.user", USERNAME, isAdmin));
       assertEquals(MeasureVersionRevertService.VERSION_FORMAT_ERROR, exception.getMessage());
     }
@@ -351,7 +351,7 @@ class MeasureVersionRevertServiceTest {
             assertThrows(
                 InvalidRequestException.class,
                 () ->
-                    measureVersionRevertService.revertToDraftVersion(
+                    measureVersionRevertService.correctMeasureVersion(
                         MEASURE_ID, "3.2.003", draftVersion, "admin.user", USERNAME, isAdmin));
         assertEquals(MeasureVersionRevertService.VERSION_FORMAT_ERROR, exception.getMessage());
       }

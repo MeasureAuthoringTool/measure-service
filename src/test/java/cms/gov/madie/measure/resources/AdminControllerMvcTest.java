@@ -763,7 +763,7 @@ public class AdminControllerMvcTest {
             .version(Version.parse("1.0.000"))
             .measureMetaData(MeasureMetaData.builder().draft(true).build())
             .build();
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenReturn(reverted);
 
@@ -773,7 +773,7 @@ public class AdminControllerMvcTest {
         .andExpect(jsonPath("$.measureMetaData.draft").value(true));
 
     verify(measureVersionRevertService, times(1))
-        .revertToDraftVersion(
+        .correctMeasureVersion(
             eq("123"),
             eq("3.0.000"),
             eq("1.0.000"),
@@ -784,7 +784,7 @@ public class AdminControllerMvcTest {
 
   @Test
   void testAdminMeasureChangeVersionThrowsWhenMeasureNotFound() throws Exception {
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(
             new ResourceNotFoundException(
@@ -795,7 +795,7 @@ public class AdminControllerMvcTest {
 
   @Test
   void testAdminMeasureChangeVersionHarpIdMismatchException() throws Exception {
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(new HarpIdMismatchException("owner2", "owner1", "123456"));
 
@@ -811,7 +811,7 @@ public class AdminControllerMvcTest {
 
   @Test
   void testAdminMeasureChangeVersionThrowsIfAssociatedMeasureSetAlreadyHasDraft() throws Exception {
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(
             new MeasureNotDraftableException("123", "Only one draft is permitted per measure."));
@@ -822,7 +822,7 @@ public class AdminControllerMvcTest {
   @Test
   void testAdminMeasureChangeVersionThrowsWhenDraftVersionIsGreaterThanCurrentVersion()
       throws Exception {
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(
             new InvalidRequestException(MeasureVersionRevertService.ADMIN_VERSION_LOWER_ERROR));
@@ -832,7 +832,7 @@ public class AdminControllerMvcTest {
 
   @Test
   void testAdminMeasureChangeVersionThrowsWhenGivenVersionIsAlreadyAssociated() throws Exception {
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(
             new InvalidResourceStateException(

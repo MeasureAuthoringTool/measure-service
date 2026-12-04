@@ -53,7 +53,7 @@ public class MeasureVersionRevertService {
   private final CqmMeasureRepository cqmMeasureRepository;
   private final ActionLogService actionLogService;
 
-  public Measure revertToDraftVersion(
+  public Measure correctMeasureVersion(
       String id,
       String inCorrectVersion,
       String draftVersion,

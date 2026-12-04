@@ -373,7 +373,7 @@ public class AdminController extends AbstractMeasureController {
       @RequestParam String inCorrectVersion,
       @RequestParam String draftVersion) {
     return ResponseEntity.ok(
-        measureVersionRevertService.revertToDraftVersion(
+        measureVersionRevertService.correctMeasureVersion(
             id, inCorrectVersion, draftVersion, principal.getName().toLowerCase(), harpId, true));
   }
 

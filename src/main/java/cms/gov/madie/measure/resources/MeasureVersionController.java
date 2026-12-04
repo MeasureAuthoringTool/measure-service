@@ -51,13 +51,8 @@ public class MeasureVersionController extends AbstractMeasureController {
       @RequestParam String draftVersion,
       Principal principal) {
     return ResponseEntity.ok(
-        measureVersionRevertService.revertToDraftVersion(
-            id,
-            inCorrectVersion,
-            draftVersion,
-            principal.getName().toLowerCase(),
-            null,
-            false));
+        measureVersionRevertService.correctMeasureVersion(
+            id, inCorrectVersion, draftVersion, principal.getName().toLowerCase(), null, false));
   }
 
   @GetMapping("/{id}/version")

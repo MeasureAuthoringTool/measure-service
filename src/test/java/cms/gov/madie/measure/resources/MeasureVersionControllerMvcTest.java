@@ -111,7 +111,7 @@ public class MeasureVersionControllerMvcTest {
             .version(Version.parse("1.2.000"))
             .measureMetaData(MeasureMetaData.builder().draft(true).build())
             .build();
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenReturn(revertedMeasure);
 
@@ -128,7 +128,7 @@ public class MeasureVersionControllerMvcTest {
         .andExpect(jsonPath("$.measureMetaData.draft").value(true));
 
     verify(measureVersionRevertService, times(1))
-        .revertToDraftVersion(
+        .correctMeasureVersion(
             eq("testMeasureId"),
             eq("1.3.000"),
             eq("1.2.000"),
@@ -139,7 +139,7 @@ public class MeasureVersionControllerMvcTest {
 
   @Test
   void testChangeVersionReturnsNotFoundWhenVersionDoesNotMatch() throws Exception {
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(new ResourceNotFoundException("Measure", "testMeasureId"));
 
@@ -156,7 +156,7 @@ public class MeasureVersionControllerMvcTest {
 
   @Test
   void testChangeVersionReturnsForbiddenForUnauthorizedUser() throws Exception {
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(new UnauthorizedException("Measure", "testMeasureId", TEST_USER_ID));
 
@@ -173,7 +173,7 @@ public class MeasureVersionControllerMvcTest {
 
   @Test
   void testChangeVersionReturnsBadRequestForVersionNotLower() throws Exception {
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(new InvalidRequestException(MeasureVersionRevertService.VERSION_LOWER_ERROR));
 
@@ -190,7 +190,7 @@ public class MeasureVersionControllerMvcTest {
 
   @Test
   void testChangeVersionReturnsConflictForPreviouslyUsedVersion() throws Exception {
-    when(measureVersionRevertService.revertToDraftVersion(
+    when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(
             new InvalidResourceStateException(MeasureVersionRevertService.VERSION_DUPLICATE_ERROR));
