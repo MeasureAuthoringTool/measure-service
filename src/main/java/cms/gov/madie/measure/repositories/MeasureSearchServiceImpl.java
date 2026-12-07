@@ -462,7 +462,17 @@ public class MeasureSearchServiceImpl implements MeasureSearchService {
       criteria = Criteria.where("measureSetId").in(matchedMeasureSetIds);
     }
 
+    // Re-apply Query 1's model and scoring filters so each family shows its latest matching version
+    if (measureSearchCriteria != null && StringUtils.isNotBlank(measureSearchCriteria.getModel())) {
+      criteria.and("model").is(measureSearchCriteria.getModel());
+    }
+
     postMatchPipeline.add(match(criteria));
+    if (isCompositeComponentSearch
+        && CollectionUtils.isNotEmpty(measureSearchCriteria.getAllowedScoringTypes())) {
+      postMatchPipeline.add(
+          createScoringTypeFilter(measureSearchCriteria.getAllowedScoringTypes()));
+    }
     postMatchPipeline.addAll(getLockStages(userId));
     postMatchPipeline.addAll(SearchAggregationUtils.getReviewStages());
 
