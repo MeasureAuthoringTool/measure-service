@@ -57,46 +57,6 @@ public class DraftValueSetOverrideService {
     return save(measureId, overrides);
   }
 
-  public List<DraftValueSetOverride> removeDraftValueSetOverride(
-      String measureId, String oid, String url, String username) {
-    Measure measure = findMeasure(measureId);
-    measureService.verifyAuthorization(username, measure);
-
-    String identifier =
-        DraftValueSetOverrideUtil.getValueSetIdentifier(
-            DraftValueSetOverride.builder()
-                .oid(StringUtils.trimToNull(oid))
-                .url(StringUtils.trimToNull(url))
-                .build());
-    if (identifier == null) {
-      throw new InvalidRequestException(
-          "A draft value set override is identified by an OID or a url, neither of which was"
-              + " provided.");
-    }
-
-    List<DraftValueSetOverride> overrides = new ArrayList<>(getOverrides(measure));
-    boolean removed =
-        overrides.removeIf(
-            existing ->
-                identifier.equals(DraftValueSetOverrideUtil.getValueSetIdentifier(existing)));
-    if (!removed) {
-      log.info(
-          "Value set [{}] is not on the draft value set override list of Measure [{}], so nothing"
-              + " was removed for user [{}]",
-          identifier,
-          measureId,
-          username);
-      return overrides;
-    }
-
-    log.info(
-        "User [{}] removed value set [{}] from the draft value set override list of Measure [{}]",
-        username,
-        identifier,
-        measureId);
-    return save(measureId, overrides);
-  }
-
   private Measure findMeasure(String measureId) {
     if (StringUtils.isBlank(measureId)) {
       log.error("No measure ID was provided for a draft value set override request");
