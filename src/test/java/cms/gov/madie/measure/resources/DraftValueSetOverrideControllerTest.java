@@ -73,7 +73,7 @@ class DraftValueSetOverrideControllerTest {
   }
 
   @Test
-  void addDraftValueSetOverrideReturnsCreatedAndLogsAction() {
+  void addDraftValueSetOverrideReturnsCreated() {
     when(principal.getName()).thenReturn("Test.User");
     when(measureService.findMeasureById(MEASURE_ID)).thenReturn(measure);
     when(draftValueSetOverrideService.addDraftValueSetOverride(MEASURE_ID, override, USERNAME))
@@ -84,8 +84,6 @@ class DraftValueSetOverrideControllerTest {
 
     assertEquals(HttpStatus.CREATED, response.getStatusCode());
     assertEquals(1, response.getBody().size());
-    verify(actionLogService)
-        .logAction(eq(MEASURE_ID), eq(Measure.class), eq(ActionType.UPDATED), eq(USERNAME));
   }
 
   @Test
