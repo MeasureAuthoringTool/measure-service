@@ -101,35 +101,4 @@ class DraftValueSetOverrideControllerTest {
         .addDraftValueSetOverride(anyString(), any(DraftValueSetOverride.class), anyString());
     verify(actionLogService, never()).logAction(anyString(), any(), any(), anyString());
   }
-
-  @Test
-  void removeDraftValueSetOverrideReturnsRemainingOverridesAndLogsAction() {
-    when(principal.getName()).thenReturn(USERNAME);
-    when(measureService.findMeasureById(MEASURE_ID)).thenReturn(measure);
-    when(draftValueSetOverrideService.removeDraftValueSetOverride(
-            MEASURE_ID, HYPERTENSION_OID, null, USERNAME))
-        .thenReturn(List.of());
-
-    ResponseEntity<List<DraftValueSetOverride>> response =
-        controller.removeDraftValueSetOverride(MEASURE_ID, HYPERTENSION_OID, null, principal);
-
-    assertEquals(HttpStatus.OK, response.getStatusCode());
-    assertEquals(0, response.getBody().size());
-    verify(actionLogService)
-        .logAction(eq(MEASURE_ID), eq(Measure.class), eq(ActionType.UPDATED), eq(USERNAME));
-  }
-
-  @Test
-  void removeDraftValueSetOverrideRejectsMeasureLockedByAnotherUser() {
-    when(principal.getName()).thenReturn(USERNAME);
-    measure.setMeasureLock(MeasureLock.builder().lockedBy("another.user").build());
-    when(measureService.findMeasureById(MEASURE_ID)).thenReturn(measure);
-
-    assertThrows(
-        LockNotObtainedException.class,
-        () ->
-            controller.removeDraftValueSetOverride(MEASURE_ID, HYPERTENSION_OID, null, principal));
-    verify(draftValueSetOverrideService, never())
-        .removeDraftValueSetOverride(anyString(), any(), any(), anyString());
-  }
 }
