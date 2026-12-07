@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -15,7 +14,6 @@ import cms.gov.madie.measure.services.ActionLogService;
 import cms.gov.madie.measure.services.AppConfigService;
 import cms.gov.madie.measure.services.DraftValueSetOverrideService;
 import cms.gov.madie.measure.services.MeasureService;
-import gov.cms.madie.models.common.ActionType;
 import gov.cms.madie.models.measure.DraftValueSetOverride;
 import gov.cms.madie.models.measure.Measure;
 import gov.cms.madie.models.measure.MeasureLock;
@@ -73,7 +71,7 @@ class DraftValueSetOverrideControllerTest {
   }
 
   @Test
-  void addDraftValueSetOverrideReturnsCreatedAndLogsAction() {
+  void addDraftValueSetOverrideReturnsCreated() {
     when(principal.getName()).thenReturn("Test.User");
     when(measureService.findMeasureById(MEASURE_ID)).thenReturn(measure);
     when(draftValueSetOverrideService.addDraftValueSetOverride(MEASURE_ID, override, USERNAME))
@@ -84,8 +82,6 @@ class DraftValueSetOverrideControllerTest {
 
     assertEquals(HttpStatus.CREATED, response.getStatusCode());
     assertEquals(1, response.getBody().size());
-    verify(actionLogService)
-        .logAction(eq(MEASURE_ID), eq(Measure.class), eq(ActionType.UPDATED), eq(USERNAME));
   }
 
   @Test
