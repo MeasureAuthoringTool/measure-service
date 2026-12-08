@@ -131,33 +131,39 @@ class DraftValueSetOverrideServiceTest {
   }
 
   @Test
-  void addDraftValueSetOverridePersistsValueSet() {
-    when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
-    expectSave();
-
-    List<DraftValueSetOverride> overrides =
-        draftValueSetOverrideService.addDraftValueSetOverride(
-            MEASURE_ID, override(HYPERTENSION_OID, "Hypertension"), USERNAME);
-
-    verify(testCasePatchRepository)
-        .findAndModifyDraftValueSetOverrides(overridesCaptor.capture(), eq(MEASURE_ID));
-    assertEquals(1, overridesCaptor.getValue().size());
-    assertEquals(HYPERTENSION_OID, overridesCaptor.getValue().get(0).getOid());
-    assertEquals(VSAC_URL_PREFIX + HYPERTENSION_OID, overridesCaptor.getValue().get(0).getUrl());
-    assertEquals("Hypertension", overridesCaptor.getValue().get(0).getName());
-    assertEquals(1, overrides.size());
-    assertEquals(HYPERTENSION_OID, overrides.get(0).getOid());
-  }
-
-  @Test
-  void addDraftValueSetOverrideKeepsExistingOverrides() {
+  void updateDraftValueSetOverridesSavesEveryToggleInOneRequest() {
     withExistingOverrides(override(HYPERTENSION_OID, "Hypertension"));
     when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
     expectSave();
 
     List<DraftValueSetOverride> overrides =
-        draftValueSetOverrideService.addDraftValueSetOverride(
-            MEASURE_ID, override(OFFICE_VISIT_OID, "Office Visit"), USERNAME);
+        draftValueSetOverrideService.updateDraftValueSetOverrides(
+            MEASURE_ID, List.of(override(OFFICE_VISIT_OID, "Office Visit")), USERNAME);
+
+    verify(testCasePatchRepository)
+        .findAndModifyDraftValueSetOverrides(overridesCaptor.capture(), eq(MEASURE_ID));
+    assertEquals(1, overridesCaptor.getValue().size());
+    assertEquals(OFFICE_VISIT_OID, overridesCaptor.getValue().get(0).getOid());
+    assertEquals(1, overrides.size());
+    assertEquals(OFFICE_VISIT_OID, overrides.get(0).getOid());
+  }
+
+  @Test
+  void updateDraftValueSetOverridesStoresAValueSetProvidedTwiceOnce() {
+    when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
+    expectSave();
+
+    List<DraftValueSetOverride> overrides =
+        draftValueSetOverrideService.updateDraftValueSetOverrides(
+            MEASURE_ID,
+            List.of(
+                override(HYPERTENSION_OID, "Hypertension"),
+                DraftValueSetOverride.builder()
+                    .url(VSAC_URL_PREFIX + HYPERTENSION_OID)
+                    .name("Hypertension")
+                    .build(),
+                override(OFFICE_VISIT_OID, "Office Visit")),
+            USERNAME);
 
     assertEquals(2, overrides.size());
     assertEquals(HYPERTENSION_OID, overrides.get(0).getOid());
@@ -165,79 +171,40 @@ class DraftValueSetOverrideServiceTest {
   }
 
   @Test
-  void addDraftValueSetOverrideTrimsAndStripsUrnOidPrefix() {
+  void updateDraftValueSetOverridesWithAnEmptyListClearsTheList() {
+    withExistingOverrides(override(HYPERTENSION_OID, "Hypertension"));
     when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
     expectSave();
 
-    List<DraftValueSetOverride> overrides =
-        draftValueSetOverrideService.addDraftValueSetOverride(
-            MEASURE_ID,
-            DraftValueSetOverride.builder()
-                .oid("  urn:oid:" + HYPERTENSION_OID + "  ")
-                .name("  Hypertension  ")
-                .build(),
-            USERNAME);
-
-    assertEquals(HYPERTENSION_OID, overrides.get(0).getOid());
-    assertEquals("Hypertension", overrides.get(0).getName());
+    assertTrue(
+        draftValueSetOverrideService
+            .updateDraftValueSetOverrides(MEASURE_ID, List.of(), USERNAME)
+            .isEmpty());
+    verify(testCasePatchRepository)
+        .findAndModifyDraftValueSetOverrides(overridesCaptor.capture(), eq(MEASURE_ID));
+    assertTrue(overridesCaptor.getValue().isEmpty());
   }
 
   @Test
-  void addDraftValueSetOverrideDoesNotCreateDuplicate() {
+  void updateDraftValueSetOverridesSavesNothingWhenAValueSetIsNotIdentified() {
     withExistingOverrides(override(HYPERTENSION_OID, "Hypertension"));
-    when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
-
-    List<DraftValueSetOverride> overrides =
-        draftValueSetOverrideService.addDraftValueSetOverride(
-            MEASURE_ID, override(HYPERTENSION_OID, "Hypertension"), USERNAME);
-
-    assertEquals(1, overrides.size());
-    verify(testCasePatchRepository, never())
-        .findAndModifyDraftValueSetOverrides(anyList(), anyString());
-  }
-
-  @Test
-  void addDraftValueSetOverrideDoesNotCreateDuplicateWhenIdentifiedByUrl() {
-    withExistingOverrides(DraftValueSetOverride.builder().oid(HYPERTENSION_OID).build());
-    when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
-
-    List<DraftValueSetOverride> overrides =
-        draftValueSetOverrideService.addDraftValueSetOverride(
-            MEASURE_ID,
-            DraftValueSetOverride.builder().url(VSAC_URL_PREFIX + HYPERTENSION_OID).build(),
-            USERNAME);
-
-    assertEquals(1, overrides.size());
-    verify(testCasePatchRepository, never())
-        .findAndModifyDraftValueSetOverrides(anyList(), anyString());
-  }
-
-  @Test
-  void addDraftValueSetOverrideThrowsWhenValueSetIsNotIdentified() {
     when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
 
     assertThrows(
         InvalidRequestException.class,
         () ->
-            draftValueSetOverrideService.addDraftValueSetOverride(
+            draftValueSetOverrideService.updateDraftValueSetOverrides(
                 MEASURE_ID,
-                DraftValueSetOverride.builder().name("Hypertension").build(),
+                List.of(
+                    override(OFFICE_VISIT_OID, "Office Visit"),
+                    DraftValueSetOverride.builder().name("Hypertension").build()),
                 USERNAME));
     verify(testCasePatchRepository, never())
         .findAndModifyDraftValueSetOverrides(anyList(), anyString());
   }
 
   @Test
-  void addDraftValueSetOverrideThrowsWhenOverrideIsNull() {
-    when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
-
-    assertThrows(
-        InvalidRequestException.class,
-        () -> draftValueSetOverrideService.addDraftValueSetOverride(MEASURE_ID, null, USERNAME));
-  }
-
-  @Test
-  void addDraftValueSetOverrideThrowsWhenUserIsNotAuthorized() {
+  void updateDraftValueSetOverridesThrowsWhenUserIsNotAuthorized() {
     when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
     doThrow(new UnauthorizedException("Measure", MEASURE_ID, USERNAME))
         .when(measureService)
@@ -246,8 +213,42 @@ class DraftValueSetOverrideServiceTest {
     assertThrows(
         UnauthorizedException.class,
         () ->
-            draftValueSetOverrideService.addDraftValueSetOverride(
-                MEASURE_ID, override(HYPERTENSION_OID, "Hypertension"), USERNAME));
+            draftValueSetOverrideService.updateDraftValueSetOverrides(
+                MEASURE_ID, List.of(override(HYPERTENSION_OID, "Hypertension")), USERNAME));
+    verify(testCasePatchRepository, never())
+        .findAndModifyDraftValueSetOverrides(anyList(), anyString());
+  }
+
+  @Test
+  void updateDraftValueSetOverridesTrimsAndStripsUrnOidPrefix() {
+    when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
+    expectSave();
+
+    List<DraftValueSetOverride> overrides =
+        draftValueSetOverrideService.updateDraftValueSetOverrides(
+            MEASURE_ID,
+            List.of(
+                DraftValueSetOverride.builder()
+                    .oid("  urn:oid:" + HYPERTENSION_OID + "  ")
+                    .name("  Hypertension  ")
+                    .build()),
+            USERNAME);
+
+    assertEquals(HYPERTENSION_OID, overrides.get(0).getOid());
+    assertEquals("Hypertension", overrides.get(0).getName());
+  }
+
+  @Test
+  void updateDraftValueSetOverridesThrowsWhenAValueSetIsNull() {
+    when(measureService.findActiveMeasureById(MEASURE_ID)).thenReturn(measure);
+
+    List<DraftValueSetOverride> withNullEntry = new ArrayList<>();
+    withNullEntry.add(null);
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            draftValueSetOverrideService.updateDraftValueSetOverrides(
+                MEASURE_ID, withNullEntry, USERNAME));
     verify(testCasePatchRepository, never())
         .findAndModifyDraftValueSetOverrides(anyList(), anyString());
   }
@@ -259,8 +260,8 @@ class DraftValueSetOverrideServiceTest {
         .thenReturn(null);
 
     List<DraftValueSetOverride> overrides =
-        draftValueSetOverrideService.addDraftValueSetOverride(
-            MEASURE_ID, override(HYPERTENSION_OID, "Hypertension"), USERNAME);
+        draftValueSetOverrideService.updateDraftValueSetOverrides(
+            MEASURE_ID, List.of(override(HYPERTENSION_OID, "Hypertension")), USERNAME);
 
     assertEquals(1, overrides.size());
   }

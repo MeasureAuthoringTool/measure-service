@@ -29,30 +29,25 @@ public class DraftValueSetOverrideService {
     return getOverrides(measure);
   }
 
-  public List<DraftValueSetOverride> addDraftValueSetOverride(
-      String measureId, DraftValueSetOverride draftValueSetOverride, String username) {
+  public List<DraftValueSetOverride> updateDraftValueSetOverrides(
+      String measureId, List<DraftValueSetOverride> draftValueSetOverrides, String username) {
     Measure measure = findMeasure(measureId);
     measureService.verifyAuthorization(username, measure);
 
-    DraftValueSetOverride override = normalize(draftValueSetOverride);
-    String identifier = DraftValueSetOverrideUtil.getValueSetIdentifier(override);
-    List<DraftValueSetOverride> overrides = new ArrayList<>(getOverrides(measure));
-
-    if (containsValueSet(overrides, identifier)) {
-      log.info(
-          "Value set [{}] is already on the draft value set override list of Measure [{}], so it"
-              + " was not added again by user [{}]",
-          identifier,
-          measureId,
-          username);
-      return overrides;
+    List<DraftValueSetOverride> overrides = new ArrayList<>();
+    for (DraftValueSetOverride draftValueSetOverride :
+        ListUtils.emptyIfNull(draftValueSetOverrides)) {
+      DraftValueSetOverride override = normalize(draftValueSetOverride);
+      String identifier = DraftValueSetOverrideUtil.getValueSetIdentifier(override);
+      if (!containsValueSet(overrides, identifier)) {
+        overrides.add(override);
+      }
     }
 
-    overrides.add(override);
     log.info(
-        "User [{}] added value set [{}] to the draft value set override list of Measure [{}]",
+        "User [{}] saved [{}] value set(s) on the draft value set override list of Measure [{}]",
         username,
-        identifier,
+        overrides.size(),
         measureId);
     return save(measureId, overrides);
   }

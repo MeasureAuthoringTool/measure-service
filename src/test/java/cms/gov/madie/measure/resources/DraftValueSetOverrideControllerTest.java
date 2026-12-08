@@ -2,7 +2,7 @@ package cms.gov.madie.measure.resources;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -10,7 +10,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cms.gov.madie.measure.exceptions.LockNotObtainedException;
-import cms.gov.madie.measure.services.ActionLogService;
 import cms.gov.madie.measure.services.AppConfigService;
 import cms.gov.madie.measure.services.DraftValueSetOverrideService;
 import cms.gov.madie.measure.services.MeasureService;
@@ -41,8 +40,6 @@ class DraftValueSetOverrideControllerTest {
 
   @Mock private MeasureService measureService;
 
-  @Mock private ActionLogService actionLogService;
-
   @Mock private AppConfigService appConfigService;
 
   private Principal principal;
@@ -71,30 +68,31 @@ class DraftValueSetOverrideControllerTest {
   }
 
   @Test
-  void addDraftValueSetOverrideReturnsCreated() {
+  void updateDraftValueSetOverridesReturnsSavedList() {
     when(principal.getName()).thenReturn("Test.User");
     when(measureService.findMeasureById(MEASURE_ID)).thenReturn(measure);
-    when(draftValueSetOverrideService.addDraftValueSetOverride(MEASURE_ID, override, USERNAME))
+    when(draftValueSetOverrideService.updateDraftValueSetOverrides(
+            MEASURE_ID, List.of(override), USERNAME))
         .thenReturn(List.of(override));
 
     ResponseEntity<List<DraftValueSetOverride>> response =
-        controller.addDraftValueSetOverride(MEASURE_ID, override, principal);
+        controller.updateDraftValueSetOverrides(MEASURE_ID, List.of(override), principal);
 
-    assertEquals(HttpStatus.CREATED, response.getStatusCode());
+    assertEquals(HttpStatus.OK, response.getStatusCode());
     assertEquals(1, response.getBody().size());
+    assertEquals(HYPERTENSION_OID, response.getBody().get(0).getOid());
   }
 
   @Test
-  void addDraftValueSetOverrideRejectsMeasureLockedByAnotherUser() {
+  void updateDraftValueSetOverridesRejectsMeasureLockedByAnotherUser() {
     when(principal.getName()).thenReturn(USERNAME);
     measure.setMeasureLock(MeasureLock.builder().lockedBy("another.user").build());
     when(measureService.findMeasureById(MEASURE_ID)).thenReturn(measure);
 
     assertThrows(
         LockNotObtainedException.class,
-        () -> controller.addDraftValueSetOverride(MEASURE_ID, override, principal));
+        () -> controller.updateDraftValueSetOverrides(MEASURE_ID, List.of(override), principal));
     verify(draftValueSetOverrideService, never())
-        .addDraftValueSetOverride(anyString(), any(DraftValueSetOverride.class), anyString());
-    verify(actionLogService, never()).logAction(anyString(), any(), any(), anyString());
+        .updateDraftValueSetOverrides(anyString(), anyList(), anyString());
   }
 }
