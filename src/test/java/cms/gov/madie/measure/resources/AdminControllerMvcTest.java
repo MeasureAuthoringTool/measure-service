@@ -824,8 +824,7 @@ public class AdminControllerMvcTest {
       throws Exception {
     when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
-        .thenThrow(
-            new InvalidRequestException(MeasureVersionRevertService.ADMIN_VERSION_LOWER_ERROR));
+        .thenThrow(new InvalidRequestException(MeasureVersionRevertService.VERSION_LOWER_ERROR));
 
     performAdminChangeVersion("123", "owner1").andExpect(status().isBadRequest());
   }
@@ -835,13 +834,12 @@ public class AdminControllerMvcTest {
     when(measureVersionRevertService.correctMeasureVersion(
             anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
         .thenThrow(
-            new InvalidResourceStateException(
-                MeasureVersionRevertService.ADMIN_VERSION_DUPLICATE_ERROR));
+            new InvalidResourceStateException(MeasureVersionRevertService.VERSION_DUPLICATE_ERROR));
 
     performAdminChangeVersion("123", "owner1")
         .andExpect(status().isConflict())
         .andExpect(
-            jsonPath("$.message").value(MeasureVersionRevertService.ADMIN_VERSION_DUPLICATE_ERROR));
+            jsonPath("$.message").value(MeasureVersionRevertService.VERSION_DUPLICATE_ERROR));
   }
 
   @Test

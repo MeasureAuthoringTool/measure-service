@@ -35,11 +35,6 @@ public class MeasureVersionRevertService {
   public static final String VERSION_DUPLICATE_ERROR =
       "New Draft Version # must not be a version that has been used previously for this measure";
 
-  public static final String ADMIN_VERSION_LOWER_ERROR =
-      "New version # must be lower than the intended final version number";
-  public static final String ADMIN_VERSION_DUPLICATE_ERROR =
-      "New version # must not be one that has been used previously for this measure";
-
   private static final Pattern VERSION_FORMAT = Pattern.compile("^\\d+\\.\\d+\\.\\d{3}$");
 
   private static final Comparator<Version> VERSION_ORDER =
@@ -74,10 +69,8 @@ public class MeasureVersionRevertService {
     if (draftVersion == null || !VERSION_FORMAT.matcher(draftVersion).matches()) {
       throw new InvalidRequestException(VERSION_FORMAT_ERROR);
     }
-    verifyDraftVersionIsLower(
-        inCorrectVersion, draftVersion, isAdmin ? ADMIN_VERSION_LOWER_ERROR : VERSION_LOWER_ERROR);
-    verifyDraftVersionIsUnused(
-        measure, draftVersion, isAdmin ? ADMIN_VERSION_DUPLICATE_ERROR : VERSION_DUPLICATE_ERROR);
+    verifyDraftVersionIsLower(inCorrectVersion, draftVersion);
+    verifyDraftVersionIsUnused(measure, draftVersion);
 
     Measure revertedMeasure =
         applyRevert(
@@ -129,14 +122,13 @@ public class MeasureVersionRevertService {
     }
   }
 
-  private void verifyDraftVersionIsLower(
-      String inCorrectVersion, String draftVersion, String error) {
+  private void verifyDraftVersionIsLower(String inCorrectVersion, String draftVersion) {
     if (VERSION_ORDER.compare(Version.parse(draftVersion), Version.parse(inCorrectVersion)) >= 0) {
-      throw new InvalidRequestException(error);
+      throw new InvalidRequestException(VERSION_LOWER_ERROR);
     }
   }
 
-  private void verifyDraftVersionIsUnused(Measure measure, String draftVersion, String error) {
+  private void verifyDraftVersionIsUnused(Measure measure, String draftVersion) {
     Version requestedVersion = Version.parse(draftVersion);
     boolean alreadyUsed =
         measureRepository.findAllByMeasureSetIdAndActive(measure.getMeasureSetId(), true).stream()
@@ -145,7 +137,7 @@ public class MeasureVersionRevertService {
                     candidate.getVersion() != null
                         && VERSION_ORDER.compare(requestedVersion, candidate.getVersion()) == 0);
     if (alreadyUsed) {
-      throw new InvalidResourceStateException(error);
+      throw new InvalidResourceStateException(VERSION_DUPLICATE_ERROR);
     }
   }
 

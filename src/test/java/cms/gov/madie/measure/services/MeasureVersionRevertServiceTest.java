@@ -301,7 +301,7 @@ class MeasureVersionRevertServiceTest {
                 measureVersionRevertService.correctMeasureVersion(
                     MEASURE_ID, "3.2.003", "3.2.004", "admin.user", USERNAME, true));
 
-    assertEquals(MeasureVersionRevertService.ADMIN_VERSION_LOWER_ERROR, exception.getMessage());
+    assertEquals(MeasureVersionRevertService.VERSION_LOWER_ERROR, exception.getMessage());
   }
 
   @Test
@@ -322,7 +322,7 @@ class MeasureVersionRevertServiceTest {
                 measureVersionRevertService.correctMeasureVersion(
                     MEASURE_ID, "3.2.003", "3.1.999", "admin.user", USERNAME, true));
 
-    assertEquals(MeasureVersionRevertService.ADMIN_VERSION_DUPLICATE_ERROR, exception.getMessage());
+    assertEquals(MeasureVersionRevertService.VERSION_DUPLICATE_ERROR, exception.getMessage());
   }
 
   @Test
