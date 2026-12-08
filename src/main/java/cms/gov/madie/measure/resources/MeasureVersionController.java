@@ -1,20 +1,20 @@
 package cms.gov.madie.measure.resources;
 
+import static cms.gov.madie.measure.services.VersionService.VersionValidationResult.TEST_CASE_ERROR;
+
 import cms.gov.madie.measure.exceptions.InvalidIdException;
 import cms.gov.madie.measure.services.AppConfigService;
-import cms.gov.madie.measure.services.VersionService;
 import cms.gov.madie.measure.services.MeasureService;
+import cms.gov.madie.measure.services.MeasureVersionRevertService;
+import cms.gov.madie.measure.services.VersionService;
 import gov.cms.madie.models.measure.*;
+import java.security.Principal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-
-import java.security.Principal;
-
-import static cms.gov.madie.measure.services.VersionService.VersionValidationResult.TEST_CASE_ERROR;
 
 @Slf4j
 @RestController
@@ -24,6 +24,7 @@ public class MeasureVersionController extends AbstractMeasureController {
 
   private final VersionService versionService;
   private final MeasureService measureService;
+  private final MeasureVersionRevertService measureVersionRevertService;
   private final AppConfigService appConfigService;
 
   @Override
@@ -41,6 +42,17 @@ public class MeasureVersionController extends AbstractMeasureController {
     final Measure existingMeasure = measureService.findMeasureById(id);
     checkMeasureLock(existingMeasure, username);
     return ResponseEntity.ok(versionService.createVersion(id, versionType, username, accessToken));
+  }
+
+  @PutMapping("/{id}/correct-version")
+  public ResponseEntity<Measure> changeMeasureVersion(
+      @PathVariable("id") String id,
+      @RequestParam String inCorrectVersion,
+      @RequestParam String draftVersion,
+      Principal principal) {
+    return ResponseEntity.ok(
+        measureVersionRevertService.correctMeasureVersion(
+            id, inCorrectVersion, draftVersion, principal.getName().toLowerCase(), null, false));
   }
 
   @GetMapping("/{id}/version")

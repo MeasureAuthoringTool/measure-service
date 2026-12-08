@@ -11,19 +11,14 @@ import cms.gov.madie.measure.dto.MeasureTestCaseValidationReportSummary;
 import cms.gov.madie.measure.dto.TestCaseValidationReport;
 import cms.gov.madie.measure.dto.UserMeasuresDTO;
 import cms.gov.madie.measure.exceptions.*;
-import cms.gov.madie.measure.repositories.CqmMeasureRepository;
-import cms.gov.madie.measure.repositories.ExportRepository;
 import cms.gov.madie.measure.repositories.MeasureRepository;
 import cms.gov.madie.measure.repositories.OrganizationRepository;
 import cms.gov.madie.measure.services.*;
-import cms.gov.madie.measure.utils.MeasureServiceUtil;
 import cms.gov.madie.measure.utils.MeasureUtil;
 import gov.cms.madie.models.common.ActionType;
 import gov.cms.madie.models.common.ModelType;
 import gov.cms.madie.models.common.Organization;
 import gov.cms.madie.models.common.OwnershipType;
-import gov.cms.madie.models.common.Version;
-import gov.cms.madie.models.cqm.CqmMeasure;
 import gov.cms.madie.models.measure.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -64,8 +59,6 @@ public class AdminController extends AbstractMeasureController {
   private final ExportService exportService;
 
   private final MeasureRepository measureRepository;
-  private final ExportRepository exportRepository;
-  private final CqmMeasureRepository cqmMeasureRepository;
   private final OrganizationRepository organizationRepository;
 
   private final MeasureLockService measureLockService;
@@ -76,6 +69,7 @@ public class AdminController extends AbstractMeasureController {
   private final CacheManager cacheManager;
   private final CompositeRelationshipService compositeRelationshipService;
   private final MeasureCloneService measureCloneService;
+  private final MeasureVersionRevertService measureVersionRevertService;
 
   @Override
   protected AppConfigService getAppConfigService() {
@@ -378,75 +372,9 @@ public class AdminController extends AbstractMeasureController {
       @PathVariable String id,
       @RequestParam String inCorrectVersion,
       @RequestParam String draftVersion) {
-    Measure measureToCorrectVersion = measureService.findMeasureById(id);
-    if (measureToCorrectVersion == null
-        || !measureToCorrectVersion.getVersion().toString().equals(inCorrectVersion)) {
-      String error =
-          String.format(
-              "Could not find Measure with id of %s and / or a version of %s",
-              id, inCorrectVersion);
-      throw new ResourceNotFoundException(error);
-    }
-
-    if (!measureToCorrectVersion.getMeasureSet().getOwner().equalsIgnoreCase(harpId)) {
-      throw new HarpIdMismatchException(
-          harpId,
-          measureToCorrectVersion.getMeasureSet().getOwner(),
-          measureToCorrectVersion.getId());
-    }
-
-    // check if the associated measure set already has a draft
-    List<Measure> relatedMeasures =
-        measureRepository.findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(
-            List.of(measureToCorrectVersion.getMeasureSetId()), true, true);
-
-    if (!CollectionUtils.isEmpty(relatedMeasures)
-        && !relatedMeasures.get(0).getId().equals(measureToCorrectVersion.getId())) {
-      throw new MeasureNotDraftableException(
-          measureToCorrectVersion.getId(), "Only one draft is permitted per measure.");
-    }
-
-    // check if the draftVersion is less than current version
-    if (!isLessThan(inCorrectVersion, draftVersion)) {
-      throw new InvalidRequestException(
-          "New version # must be lower than the intended final version number");
-    }
-
-    // check if the given version is already associated
-    if (!checkIfVersionIsAlreadyAssociated(
-        measureToCorrectVersion.getMeasureSetId(), draftVersion)) {
-      throw new InvalidResourceStateException(
-          "New version # must not be one that has been used previously for this measure");
-    }
-
-    Version newDraftVersion = Version.parse(draftVersion);
-    String newCql =
-        measureToCorrectVersion
-            .getCql()
-            .replace(
-                MeasureServiceUtil.generateLibraryContentLine(
-                    measureToCorrectVersion.getCqlLibraryName(),
-                    measureToCorrectVersion.getVersion()),
-                MeasureServiceUtil.generateLibraryContentLine(
-                    measureToCorrectVersion.getCqlLibraryName(), newDraftVersion));
-
-    measureToCorrectVersion.setCql(newCql);
-    measureToCorrectVersion.setVersion(newDraftVersion);
-    measureToCorrectVersion.getMeasureMetaData().setDraft(true);
-
-    deleteRelevantPackageData(id, measureToCorrectVersion);
-
-    Measure correctedVersionMeasure = measureRepository.save(measureToCorrectVersion);
-
-    actionLogService.logAction(
-        measureToCorrectVersion.getId(),
-        Measure.class,
-        ActionType.VERSION_REVERT,
-        principal.getName().toLowerCase(),
-        String.format(
-            "Reverted from version %s to %s by MADiE Admin", inCorrectVersion, draftVersion));
-
-    return ResponseEntity.ok(correctedVersionMeasure);
+    return ResponseEntity.ok(
+        measureVersionRevertService.correctMeasureVersion(
+            id, inCorrectVersion, draftVersion, principal.getName().toLowerCase(), harpId, true));
   }
 
   @PostMapping("/measures/clone")
@@ -548,58 +476,6 @@ public class AdminController extends AbstractMeasureController {
         }
       }
     }
-  }
-
-  private void deleteRelevantPackageData(String id, Measure measureToCorrectVersion) {
-    // QI-Core measure: delete the export
-    // QDM Measures: delete the export and cqmMeasure
-    Export export = exportRepository.findByMeasureId(id).orElse(null);
-    if (export != null) {
-      exportRepository.delete(export);
-    }
-
-    if (ModelType.QDM_5_6.getValue().equals(measureToCorrectVersion.getModel())) {
-      CqmMeasure cqmMeasure =
-          cqmMeasureRepository.findByHqmfSetIdAndHqmfVersionNumber(
-              measureToCorrectVersion.getMeasureSetId(), measureToCorrectVersion.getVersionId());
-      if (cqmMeasure != null) {
-        cqmMeasureRepository.delete(cqmMeasure);
-      }
-    }
-  }
-
-  private boolean checkIfVersionIsAlreadyAssociated(String measureSetId, String draftVersion) {
-    List<Measure> allByMeasureSetIdAndActive =
-        measureRepository.findAllByMeasureSetIdAndActive(measureSetId, true);
-    List<Measure> measureStream =
-        allByMeasureSetIdAndActive.stream()
-            .filter(measure -> measure.getVersion().toString().equals(draftVersion))
-            .toList();
-    return CollectionUtils.isEmpty(measureStream);
-  }
-
-  private boolean isLessThan(String correctVersion, String draftVersion) {
-    String[] correctVersionParts = correctVersion.split("\\.");
-    String[] draftVersionParts = draftVersion.split("\\.");
-
-    int length = Math.max(correctVersionParts.length, draftVersionParts.length);
-
-    for (int i = 0; i < length; i++) {
-      // parse the parts as integers for comparison. If a part is missing, treat it as zero.
-      int correctVersionPart =
-          i < correctVersionParts.length ? Integer.parseInt(correctVersionParts[i]) : 0;
-      int draftVersionPart =
-          i < draftVersionParts.length ? Integer.parseInt(draftVersionParts[i]) : 0;
-
-      //  compare corresponding parts of the version strings
-      if (draftVersionPart < correctVersionPart) {
-        return true;
-      } else if (draftVersionPart > correctVersionPart) {
-        return false;
-      }
-    }
-    // if all parts are equal, draftVersion is not less than correctVersion
-    return false;
   }
 
   private Callable<MeasureTestCaseValidationReport> buildCallableForMeasureId(

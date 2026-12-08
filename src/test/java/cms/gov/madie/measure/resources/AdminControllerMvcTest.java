@@ -31,12 +31,13 @@ import cms.gov.madie.measure.dto.MeasureSearchCriteria;
 import cms.gov.madie.measure.dto.MeasureTestCaseValidationReport;
 import cms.gov.madie.measure.dto.TestCaseValidationReport;
 import cms.gov.madie.measure.dto.UserMeasuresDTO;
+import cms.gov.madie.measure.exceptions.HarpIdMismatchException;
 import cms.gov.madie.measure.exceptions.InvalidRequestException;
+import cms.gov.madie.measure.exceptions.InvalidResourceStateException;
+import cms.gov.madie.measure.exceptions.MeasureNotDraftableException;
 import cms.gov.madie.measure.exceptions.ResourceNotFoundException;
 import cms.gov.madie.measure.exceptions.TestCaseSetIdsAlreadyAssignedException;
 import cms.gov.madie.measure.exceptions.UnsupportedTypeException;
-import cms.gov.madie.measure.repositories.CqmMeasureRepository;
-import cms.gov.madie.measure.repositories.ExportRepository;
 import cms.gov.madie.measure.repositories.MeasureRepository;
 import cms.gov.madie.measure.repositories.OrganizationRepository;
 import cms.gov.madie.measure.services.*;
@@ -70,6 +71,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.cfg.DateTimeFeature;
@@ -88,8 +90,6 @@ public class AdminControllerMvcTest {
   @MockitoBean private ActionLogService actionLogService;
 
   @MockitoBean private MeasureRepository measureRepository;
-  @MockitoBean private ExportRepository exportRepository;
-  @MockitoBean private CqmMeasureRepository cqmMeasureRepository;
   @MockitoBean private OrganizationRepository organizationRepository;
 
   @MockitoBean private ExportService exportService;
@@ -103,6 +103,7 @@ public class AdminControllerMvcTest {
   @MockitoBean private CompositeRelationshipService compositeRelationshipService;
   @MockitoBean private UserMeasureExportService userMeasureExportService;
   @MockitoBean private MeasureCloneService measureCloneService;
+  @MockitoBean private MeasureVersionRevertService measureVersionRevertService;
 
   @Autowired private MockMvc mockMvc;
 
@@ -739,51 +740,66 @@ public class AdminControllerMvcTest {
         .andExpect(status().isForbidden());
   }
 
-  @Test
-  public void testAdminMeasureChangeVersionThrowsWhenMeasureNotFound() throws Exception {
-    when(measureService.findMeasureById(anyString())).thenReturn(null);
-
-    mockMvc
-        .perform(
-            put("/admin/measures/{id}/correct-version", "12345")
-                .with(csrf())
-                .with(
-                    jwt()
-                        .jwt(jwt -> jwt.claim("sub", TEST_USER_ID))
-                        .authorities(createAuthorityList("ROLE_MADIE-ADMIN")))
-                .queryParam("correctVersion", "2.0.000")
-                .queryParam("draftVersion", "1.0.000")
-                .queryParam("inCorrectVersion", "3.0.000")
-                .header("Authorization", "test-okta")
-                .header("harpId", "owner1"))
-        .andExpect(status().isNotFound());
-    verify(measureService, times(1)).findMeasureById(anyString());
+  private ResultActions performAdminChangeVersion(String measureId, String harpId)
+      throws Exception {
+    return mockMvc.perform(
+        put("/admin/measures/{id}/correct-version", measureId)
+            .with(csrf())
+            .with(
+                jwt()
+                    .jwt(jwt -> jwt.claim("sub", TEST_USER_ID))
+                    .authorities(createAuthorityList("ROLE_MADIE-ADMIN")))
+            .header("Authorization", "test-okta")
+            .header("harpId", harpId)
+            .param("inCorrectVersion", "3.0.000")
+            .param("draftVersion", "1.0.000"));
   }
 
   @Test
-  public void testAdminMeasureChangeVersionHarpIdMismatchException() throws Exception {
-    when(measureService.findMeasureById(anyString()))
-        .thenReturn(
-            Measure.builder()
-                .id("123456")
-                .measureSetId("ms-123")
-                .measureSet(MeasureSet.builder().owner("owner1").build())
-                .version(Version.builder().major(3).minor(0).revisionNumber(0).build())
-                .build());
+  void testAdminMeasureChangeVersionDelegatesToRevertServiceAndReturnsMeasure() throws Exception {
+    Measure reverted =
+        Measure.builder()
+            .id("123")
+            .version(Version.parse("1.0.000"))
+            .measureMetaData(MeasureMetaData.builder().draft(true).build())
+            .build();
+    when(measureVersionRevertService.correctMeasureVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
+        .thenReturn(reverted);
 
-    mockMvc
-        .perform(
-            put("/admin/measures/{id}/correct-version", "12345")
-                .with(csrf())
-                .with(
-                    jwt()
-                        .jwt(jwt -> jwt.claim("sub", TEST_USER_ID))
-                        .authorities(createAuthorityList("ROLE_MADIE-ADMIN")))
-                .queryParam("correctVersion", "2.0.000")
-                .queryParam("draftVersion", "1.0.000")
-                .queryParam("inCorrectVersion", "3.0.000")
-                .header("Authorization", "test-okta")
-                .header("harpId", "owner2"))
+    performAdminChangeVersion("123", "owner1")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.version").value("1.0.000"))
+        .andExpect(jsonPath("$.measureMetaData.draft").value(true));
+
+    verify(measureVersionRevertService, times(1))
+        .correctMeasureVersion(
+            eq("123"),
+            eq("3.0.000"),
+            eq("1.0.000"),
+            eq(TEST_USER_ID.toLowerCase()),
+            eq("owner1"),
+            eq(true));
+  }
+
+  @Test
+  void testAdminMeasureChangeVersionThrowsWhenMeasureNotFound() throws Exception {
+    when(measureVersionRevertService.correctMeasureVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
+        .thenThrow(
+            new ResourceNotFoundException(
+                "Could not find Measure with id of 123 and / or a version of 3.0.000"));
+
+    performAdminChangeVersion("123", "owner1").andExpect(status().isNotFound());
+  }
+
+  @Test
+  void testAdminMeasureChangeVersionHarpIdMismatchException() throws Exception {
+    when(measureVersionRevertService.correctMeasureVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
+        .thenThrow(new HarpIdMismatchException("owner2", "owner1", "123456"));
+
+    performAdminChangeVersion("123", "owner2")
         .andExpect(status().isConflict())
         .andExpect(
             jsonPath("$.message")
@@ -791,234 +807,39 @@ public class AdminControllerMvcTest {
                     "Response could not be completed because the HARP id of owner2 passed in does"
                         + " not match the owner of the measure with the measure id of 123456. The"
                         + " owner of the measure is owner1"));
-
-    verify(measureService, times(1)).findMeasureById(anyString());
-    verifyNoInteractions(measureRepository);
   }
 
   @Test
-  public void testAdminMeasureChangeVersionThrowsIfAssociatedMeasureSetAlreadyHasDraft()
+  void testAdminMeasureChangeVersionThrowsIfAssociatedMeasureSetAlreadyHasDraft() throws Exception {
+    when(measureVersionRevertService.correctMeasureVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
+        .thenThrow(
+            new MeasureNotDraftableException("123", "Only one draft is permitted per measure."));
+
+    performAdminChangeVersion("123", "owner1").andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void testAdminMeasureChangeVersionThrowsWhenDraftVersionIsGreaterThanCurrentVersion()
       throws Exception {
-    Measure testMsr = Measure.builder().id("12345").measureSetId("ms-123").build();
-    when(measureService.findMeasureById(anyString()))
-        .thenReturn(
-            Measure.builder()
-                .id("123456")
-                .measureSetId("ms-123")
-                .measureSet(MeasureSet.builder().owner("owner1").build())
-                .version(Version.builder().major(3).minor(0).revisionNumber(0).build())
-                .build());
-    doReturn(List.of(testMsr))
-        .when(measureRepository)
-        .findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(List.of("ms-123"), true, true);
+    when(measureVersionRevertService.correctMeasureVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
+        .thenThrow(new InvalidRequestException(MeasureVersionRevertService.VERSION_LOWER_ERROR));
 
-    mockMvc
-        .perform(
-            put("/admin/measures/{id}/correct-version", "12345")
-                .with(csrf())
-                .with(
-                    jwt()
-                        .jwt(jwt -> jwt.claim("sub", TEST_USER_ID))
-                        .authorities(createAuthorityList("ROLE_MADIE-ADMIN")))
-                .queryParam("correctVersion", "2.0.000")
-                .queryParam("draftVersion", "1.0.000")
-                .queryParam("inCorrectVersion", "3.0.000")
-                .header("Authorization", "test-okta")
-                .header("harpId", "owner1"))
-        .andExpect(status().isBadRequest());
-    verify(measureService, times(1)).findMeasureById(anyString());
+    performAdminChangeVersion("123", "owner1").andExpect(status().isBadRequest());
   }
 
   @Test
-  public void testAdminMeasureChangeVersionThrowsWhenDraftVersionIsGreaterThanCurrentVersion()
-      throws Exception {
-    when(measureService.findMeasureById(anyString()))
-        .thenReturn(
-            Measure.builder()
-                .id("123456")
-                .measureSetId("ms-123")
-                .measureSet(MeasureSet.builder().owner("owner1").build())
-                .version(Version.builder().major(3).minor(0).revisionNumber(0).build())
-                .build());
+  void testAdminMeasureChangeVersionThrowsWhenGivenVersionIsAlreadyAssociated() throws Exception {
+    when(measureVersionRevertService.correctMeasureVersion(
+            anyString(), anyString(), anyString(), anyString(), any(), anyBoolean()))
+        .thenThrow(
+            new InvalidResourceStateException(MeasureVersionRevertService.VERSION_DUPLICATE_ERROR));
 
-    mockMvc
-        .perform(
-            put("/admin/measures/{id}/correct-version", "12345")
-                .with(csrf())
-                .with(
-                    jwt()
-                        .jwt(jwt -> jwt.claim("sub", TEST_USER_ID))
-                        .authorities(createAuthorityList("ROLE_MADIE-ADMIN")))
-                .queryParam("draftVersion", "4.0.000")
-                .queryParam("inCorrectVersion", "3.0.000")
-                .header("Authorization", "test-okta")
-                .header("harpId", "owner1"))
-        .andExpect(status().isBadRequest());
-
-    verify(measureService, times(1)).findMeasureById(anyString());
-    verify(measureRepository, times(1))
-        .findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(List.of("ms-123"), true, true);
-  }
-
-  @Test
-  public void testAdminMeasureChangeVersionThrowsWhenGivenVersionIsAlreadyAssociated()
-      throws Exception {
-    Version version = Version.builder().major(2).minor(0).revisionNumber(0).build();
-    Measure testMsr = Measure.builder().id("12345").measureSetId("ms-123").version(version).build();
-    when(measureService.findMeasureById(anyString()))
-        .thenReturn(
-            Measure.builder()
-                .id("123456")
-                .measureSetId("ms-123")
-                .measureSet(MeasureSet.builder().owner("owner1").build())
-                .version(Version.builder().major(3).minor(0).revisionNumber(0).build())
-                .build());
-    doReturn(null)
-        .when(measureRepository)
-        .findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(List.of("ms-123"), true, true);
-    doReturn(List.of(testMsr))
-        .when(measureRepository)
-        .findAllByMeasureSetIdAndActive("ms-123", true);
-
-    mockMvc
-        .perform(
-            put("/admin/measures/{id}/correct-version", "12345")
-                .with(csrf())
-                .with(
-                    jwt()
-                        .jwt(jwt -> jwt.claim("sub", TEST_USER_ID))
-                        .authorities(createAuthorityList("ROLE_MADIE-ADMIN")))
-                .queryParam("draftVersion", "2.0.000")
-                .queryParam("inCorrectVersion", "3.0.000")
-                .header("Authorization", "test-okta")
-                .header("harpId", "owner1"))
-        .andExpect(status().isConflict());
-    verify(measureRepository, times(1))
-        .findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(List.of("ms-123"), true, true);
-  }
-
-  @Test
-  public void testAdminMeasureChangeVersionSuccessfully() throws Exception {
-    Version version = Version.builder().major(4).minor(2).revisionNumber(0).build();
-    Version version1 = Version.builder().major(3).minor(0).revisionNumber(0).build();
-    Measure testMsr =
-        Measure.builder()
-            .id("12345")
-            .measureSetId("ms-123")
-            .cql("library Test version '3.0.000'")
-            .cqlLibraryName("Test")
-            .model(ModelType.QDM_5_6.getValue())
-            .version(version)
-            .build();
-    when(measureService.findMeasureById(anyString()))
-        .thenReturn(
-            Measure.builder()
-                .id("123456")
-                .measureSetId("ms-123")
-                .measureSet(MeasureSet.builder().owner("owner1").build())
-                .cql("library Test version '3.0.000'")
-                .cqlLibraryName("Test")
-                .version(version1)
-                .measureMetaData(MeasureMetaData.builder().draft(false).build())
-                .model(ModelType.QDM_5_6.getValue())
-                .build());
-    doReturn(null)
-        .when(measureRepository)
-        .findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(List.of("ms-123"), true, true);
-    doReturn(List.of(testMsr))
-        .when(measureRepository)
-        .findAllByMeasureSetIdAndActive("ms-123", true);
-
-    mockMvc
-        .perform(
-            put("/admin/measures/{id}/correct-version", "12345")
-                .with(csrf())
-                .with(
-                    jwt()
-                        .jwt(jwt -> jwt.claim("sub", TEST_USER_ID))
-                        .authorities(createAuthorityList("ROLE_MADIE-ADMIN")))
-                .queryParam("correctVersion", "2.0.000")
-                .queryParam("draftVersion", "1.0.000")
-                .queryParam("inCorrectVersion", "3.0.000")
-                .header("Authorization", "test-okta")
-                .header("harpId", "owner1"))
-        .andExpect(status().isOk());
-
-    verify(measureRepository, times(1))
-        .findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(List.of("ms-123"), true, true);
-    verify(measureRepository, times(1)).findAllByMeasureSetIdAndActive("ms-123", true);
-  }
-
-  @Test
-  public void testCorrectMeasureVersionSavesMeasureAndLogsExpectedMessage() throws Exception {
-    String measureId = "123";
-    String inCorrectVersion = "1.0.000";
-    String draftVersion = "0.0.000";
-    String harpId = "harpId";
-    String principalName = "testUser";
-
-    MeasureSet measureSet =
-        MeasureSet.builder().id("measureSetId").measureSetId("measureSetId").owner(harpId).build();
-
-    Measure measure =
-        Measure.builder()
-            .id(measureId)
-            .measureSetId(measureSet.getMeasureSetId())
-            .version(Version.parse(inCorrectVersion))
-            .cqlLibraryName("TestLibrary")
-            .cql("library TestLibrary version '1.0.000'")
-            .measureMetaData(MeasureMetaData.builder().draft(false).build())
-            .measureSet(measureSet)
-            .build();
-
-    when(measureService.findMeasureById(measureId)).thenReturn(measure);
-    when(measureRepository.findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(
-            anyList(), anyBoolean(), anyBoolean()))
-        .thenReturn(Collections.emptyList());
-
-    // Capture the Measure object passed to save
-    ArgumentCaptor<Measure> measureCaptor = ArgumentCaptor.forClass(Measure.class);
-    when(measureRepository.save(measureCaptor.capture()))
-        .thenAnswer(invocation -> invocation.getArgument(0));
-
-    mockMvc
-        .perform(
-            put("/admin/measures/{id}/correct-version", measureId)
-                .with(csrf())
-                .with(
-                    jwt()
-                        .jwt(jwt -> jwt.claim("sub", TEST_USER_ID))
-                        .authorities(createAuthorityList("ROLE_MADIE-ADMIN")))
-                .header("Authorization", "test-okta")
-                .header("harpId", harpId)
-                .param("inCorrectVersion", inCorrectVersion)
-                .param("draftVersion", draftVersion)
-                .principal(() -> principalName))
-        .andExpect(status().isOk());
-
-    verify(measureService).findMeasureById(measureId);
-    verify(measureRepository)
-        .findAllByMeasureSetIdInAndActiveAndMeasureMetaDataDraft(
-            eq(List.of(measure.getMeasureSetId())), eq(true), eq(true));
-    verify(measureRepository).save(any(Measure.class));
-
-    // Assert that the measure was updated correctly
-    Measure savedMeasure = measureCaptor.getValue();
-    assertEquals(Version.parse(draftVersion), savedMeasure.getVersion());
-    assertTrue(savedMeasure.getMeasureMetaData().isDraft());
-    assertTrue(savedMeasure.getCql().contains("version '0.0.000'"));
-
-    // Verify the action was logged
-    verify(actionLogService)
-        .logAction(
-            eq(measureId),
-            eq(Measure.class),
-            eq(ActionType.VERSION_REVERT),
-            eq(TEST_USER_ID),
-            eq(
-                String.format(
-                    "Reverted from version %s to %s by MADiE Admin",
-                    inCorrectVersion, draftVersion)));
+    performAdminChangeVersion("123", "owner1")
+        .andExpect(status().isConflict())
+        .andExpect(
+            jsonPath("$.message").value(MeasureVersionRevertService.VERSION_DUPLICATE_ERROR));
   }
 
   @Test
