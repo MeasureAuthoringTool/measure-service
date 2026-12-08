@@ -469,14 +469,19 @@ public class VersionService {
     return true;
   }
 
-  /** Returns false if a newer QI-Core versioned measure is drafted with an older model version */
+  /**
+   * Validates draft transitions between QI-Core 4.1.1, QI-Core 6.0.0, and US Quality Core 0.5.0.
+   */
   private boolean isValidDraftableVersion(Measure measure, String model) {
-    boolean valid = true;
-    if (ModelType.QI_CORE_6_0_0.getValue().equals(measure.getModel())
-        && ModelType.QI_CORE.getValue().equals(model)) {
-      valid = false;
+    ModelType source = ModelType.valueOfName(measure.getModel());
+    ModelType target = ModelType.valueOfName(model);
+    if (source == ModelType.US_QUALITY_CORE_0_5_0) {
+      return target != ModelType.QI_CORE && target != ModelType.QI_CORE_6_0_0;
     }
-    return valid;
+    if (source == ModelType.QI_CORE || source == ModelType.QI_CORE_6_0_0) {
+      return target != ModelType.QI_CORE;
+    }
+    return true;
   }
 
   private void validateMeasureForVersioning(Measure measure, String username, String accessToken) {

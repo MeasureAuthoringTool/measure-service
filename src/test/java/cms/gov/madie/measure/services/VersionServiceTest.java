@@ -30,6 +30,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InjectMocks;
@@ -43,6 +46,9 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Stream;
 
 import static cms.gov.madie.measure.services.VersionService.VersionValidationResult.TEST_CASE_ERROR;
 import static cms.gov.madie.measure.services.VersionService.VersionValidationResult.VALID;
@@ -203,6 +209,7 @@ public class VersionServiceTest {
       MeasureSet.builder().measureSetId("MS123").cmsId(144).owner("testUser").build();
 
   private static final String MODEL_QI_CORE = "QI-Core v4.1.1";
+  private static final String DRAFT_MODEL_QI_CORE = ModelType.QI_CORE_6_0_0.getValue();
   private static MockedStatic<PackagingUtilityFactory> factory;
   private static PackagingUtilityImpl utility = mock(PackagingUtilityImpl.class);
 
@@ -1048,6 +1055,71 @@ public class VersionServiceTest {
         savedExport.getMeasureBundleWithoutWarningsGridFsId());
   }
 
+  private static Stream<Arguments> draftModelTransitions() {
+    Set<String> blockedTransitions =
+        Set.of(
+            "QI_CORE->QI_CORE",
+            "QI_CORE_6_0_0->QI_CORE",
+            "US_QUALITY_CORE_0_5_0->QI_CORE",
+            "US_QUALITY_CORE_0_5_0->QI_CORE_6_0_0");
+    return Arrays.stream(ModelType.values())
+        .flatMap(
+            source ->
+                Arrays.stream(ModelType.values())
+                    .map(
+                        target ->
+                            Arguments.of(
+                                source,
+                                target,
+                                !blockedTransitions.contains(
+                                    source.name() + "->" + target.name()))));
+  }
+
+  @ParameterizedTest(name = "{0} -> {1}: allowed={2}")
+  @MethodSource("draftModelTransitions")
+  void testCreateDraftValidatesModelCompatibility(
+      ModelType source, ModelType target, boolean allowed) {
+    Measure measure = buildBasicMeasure();
+    measure.setModel(source.getValue());
+    measure.setGroups(List.of());
+    measure.setTestCases(List.of());
+    when(measureRepository.findById(measure.getId())).thenReturn(Optional.of(measure));
+
+    if (allowed) {
+      when(measureRepository.save(any(Measure.class)))
+          .thenAnswer(invocation -> invocation.getArgument(0, Measure.class));
+
+      Measure draft =
+          versionService.createDraft(
+              measure.getId(), "Test", target.getValue(), "test-user", TEST_ACCESS_TOKEN);
+
+      assertEquals(target.getValue(), draft.getModel());
+      assertEquals(measure.getVersion(), draft.getVersion());
+      assertTrue(draft.getMeasureMetaData().isDraft());
+      verify(measureRepository).save(draft);
+    } else {
+      MeasureNotDraftableException exception =
+          assertThrows(
+              MeasureNotDraftableException.class,
+              () ->
+                  versionService.createDraft(
+                      measure.getId(), "Test", target.getValue(), "test-user", TEST_ACCESS_TOKEN));
+
+      assertThat(
+          exception.getMessage(),
+          containsString(
+              "You cannot draft a "
+                  + source.getValue()
+                  + " measure to a "
+                  + target.getValue()
+                  + " measure."));
+      assertEquals(source.getValue(), measure.getModel());
+      assertFalse(measure.getMeasureMetaData().isDraft());
+      verify(measureRepository, never()).save(any(Measure.class));
+      verifyNoInteractions(actionLogService, testCaseValidationService, sequenceService);
+    }
+  }
+
   @Test
   public void testCreateDraftSuccessfullyForQiCoreJsonInvalid() {
     TestCaseGroupPopulation clonedTestCaseGroupPopulation =
@@ -1087,7 +1159,7 @@ public class VersionServiceTest {
 
     Measure draft =
         versionService.createDraft(
-            versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+            versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     assertThat(draft.getMeasureName(), is(equalTo("Test")));
     // draft flag to true
@@ -1152,7 +1224,7 @@ public class VersionServiceTest {
 
     Measure draft =
         versionService.createDraft(
-            versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+            versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     assertThat(draft.getMeasureName(), is(equalTo("Test")));
     // draft flag to true
@@ -1171,7 +1243,8 @@ public class VersionServiceTest {
     assertTrue(draft.getTestCases().get(0).getHapiOperationOutcome().isSuccessful());
     assertTrue(draft.getTestCases().get(0).getJson().contains("2024-10-11T01:30:10.123+00:00"));
     assertTrue(draft.getTestCases().get(0).getJson().contains("2024-10-10T01:31:20.456+00:00"));
-    verifyDraftActionLogged("Draft created from version 2.3.001");
+    verifyDraftActionLogged(
+        "Draft created from version 2.3.001; model changed from QI-Core v4.1.1 to QI-Core v6.0.0");
   }
 
   @Test
@@ -1450,7 +1523,11 @@ public class VersionServiceTest {
     assertDoesNotThrow(
         () ->
             versionService.createDraft(
-                versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN));
+                versionedMeasure.getId(),
+                "Test",
+                DRAFT_MODEL_QI_CORE,
+                "test-user",
+                TEST_ACCESS_TOKEN));
 
     verify(measureRepository, times(1)).save(measureArgumentCaptor.capture());
     Measure captured = measureArgumentCaptor.getValue();
@@ -1500,7 +1577,7 @@ public class VersionServiceTest {
 
     Measure draft =
         versionService.createDraft(
-            versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+            versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     assertThat(draft.getMeasureName(), is(equalTo("Test")));
     // draft flag to true
@@ -1590,7 +1667,7 @@ public class VersionServiceTest {
         .thenReturn(true);
 
     versionService.createDraft(
-        versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+        versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     verify(measureRepository, times(1)).save(measureCaptor.capture());
     Measure draft = measureCaptor.getValue();
@@ -1669,7 +1746,7 @@ public class VersionServiceTest {
         .thenReturn(true);
     Measure draft =
         versionService.createDraft(
-            versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+            versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     assertThat(draft.getMeasureName(), is(equalTo("Test")));
     // draft flag to true
@@ -1739,7 +1816,7 @@ public class VersionServiceTest {
     when(sequenceService.generateSequence(anyString())).thenReturn(1);
     Measure draft =
         versionService.createDraft(
-            versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+            versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     assertThat(draft.getMeasureName(), is(equalTo("Test")));
     // draft flag to true
@@ -1796,7 +1873,7 @@ public class VersionServiceTest {
         .thenReturn(true);
     Measure draft =
         versionService.createDraft(
-            versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+            versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     assertThat(draft.getMeasureName(), is(equalTo("Test")));
     // draft flag to true
@@ -1962,7 +2039,7 @@ public class VersionServiceTest {
     Measure versionedCopy =
         versionedMeasure.toBuilder()
             .id("2")
-            .model(MODEL_QI_CORE)
+            .model(DRAFT_MODEL_QI_CORE)
             .versionId("13-13-13-13")
             .measureName("Test")
             .measureMetaData(metaData)
@@ -2156,7 +2233,7 @@ public class VersionServiceTest {
             .id("2")
             .versionId("13-13-13-13")
             .measureName("Test")
-            .model(MODEL_QI_CORE)
+            .model(DRAFT_MODEL_QI_CORE)
             .measureMetaData(metaData)
             .build();
 
@@ -2171,7 +2248,7 @@ public class VersionServiceTest {
         .thenReturn(true);
 
     versionService.createDraft(
-        versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+        versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     // repository.save is called exactly once (for the draft itself, not for backfilling)
     verify(measureRepository, times(1)).save(any(Measure.class));
@@ -2200,7 +2277,7 @@ public class VersionServiceTest {
             .versionId("13-13-13-13")
             .measureName("Test")
             .measureMetaData(metaData)
-            .model(MODEL_QI_CORE)
+            .model(DRAFT_MODEL_QI_CORE)
             .testCases(List.of(tcWithoutSetId))
             .build();
 
@@ -2215,7 +2292,7 @@ public class VersionServiceTest {
         .thenReturn(true);
 
     versionService.createDraft(
-        versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+        versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     // Each test case should now have a testCaseSetId assigned
     versionedMeasure
@@ -2240,7 +2317,7 @@ public class VersionServiceTest {
             .measureName("Test")
             .measureMetaData(metaData)
             .testCases(List.of())
-            .model(MODEL_QI_CORE)
+            .model(DRAFT_MODEL_QI_CORE)
             .build();
 
     when(measureRepository.findById(anyString())).thenReturn(Optional.of(versionedMeasure));
@@ -2254,7 +2331,7 @@ public class VersionServiceTest {
         .thenReturn(true);
 
     versionService.createDraft(
-        versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+        versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     // backfill save must not happen — only the draft save should occur
     verify(measureRepository, times(1)).save(any(Measure.class));
@@ -2321,7 +2398,7 @@ public class VersionServiceTest {
         .thenReturn(true);
 
     versionService.createDraft(
-        versionedMeasure.getId(), "Test", MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
+        versionedMeasure.getId(), "Test", DRAFT_MODEL_QI_CORE, "test-user", TEST_ACCESS_TOKEN);
 
     // Verify that measureRepository.save was called with htmlified content
     verify(measureRepository, times(1)).save(measureArgumentCaptor.capture());
