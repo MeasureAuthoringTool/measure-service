@@ -1,0 +1,102 @@
+package cms.gov.madie.measure.services;
+
+import cms.gov.madie.measure.exceptions.InvalidIdException;
+import cms.gov.madie.measure.exceptions.InvalidRequestException;
+import cms.gov.madie.measure.repositories.TestCasePatchRepository;
+import cms.gov.madie.measure.utils.DraftValueSetOverrideUtil;
+import gov.cms.madie.models.measure.DraftValueSetOverride;
+import gov.cms.madie.models.measure.Measure;
+import gov.cms.madie.models.measure.TestCaseConfiguration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.ListUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.stereotype.Service;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DraftValueSetOverrideService {
+
+  private final MeasureService measureService;
+  private final TestCasePatchRepository testCasePatchRepository;
+
+  public List<DraftValueSetOverride> getDraftValueSetOverrides(String measureId) {
+    Measure measure = findMeasure(measureId);
+    return getOverrides(measure);
+  }
+
+  public List<DraftValueSetOverride> updateDraftValueSetOverrides(
+      String measureId, List<DraftValueSetOverride> draftValueSetOverrides, String username) {
+    Measure measure = findMeasure(measureId);
+    measureService.verifyAuthorization(username, measure);
+
+    List<DraftValueSetOverride> overrides = new ArrayList<>();
+    for (DraftValueSetOverride draftValueSetOverride :
+        ListUtils.emptyIfNull(draftValueSetOverrides)) {
+      DraftValueSetOverride override = normalize(draftValueSetOverride);
+      String identifier = DraftValueSetOverrideUtil.getValueSetIdentifier(override);
+      if (!containsValueSet(overrides, identifier)) {
+        overrides.add(override);
+      }
+    }
+
+    log.info(
+        "User [{}] saved [{}] value set(s) on the draft value set override list of Measure [{}]",
+        username,
+        overrides.size(),
+        measureId);
+    return save(measureId, overrides);
+  }
+
+  private Measure findMeasure(String measureId) {
+    if (StringUtils.isBlank(measureId)) {
+      log.error("No measure ID was provided for a draft value set override request");
+      throw new InvalidIdException("Measure", "Draft Value Set Override");
+    }
+    return measureService.findActiveMeasureById(measureId);
+  }
+
+  private List<DraftValueSetOverride> getOverrides(Measure measure) {
+    TestCaseConfiguration testCaseConfiguration = measure.getTestCaseConfiguration();
+    return testCaseConfiguration == null
+        ? List.of()
+        : List.copyOf(ListUtils.emptyIfNull(testCaseConfiguration.getDraftValueSetOverrides()));
+  }
+
+  private DraftValueSetOverride normalize(DraftValueSetOverride draftValueSetOverride) {
+    if (draftValueSetOverride == null) {
+      throw new InvalidRequestException("Draft value set override cannot be null");
+    }
+    DraftValueSetOverride override =
+        DraftValueSetOverride.builder()
+            .oid(
+                DraftValueSetOverrideUtil.removeUrnOidPrefix(
+                    StringUtils.trimToNull(draftValueSetOverride.getOid())))
+            .url(StringUtils.trimToNull(draftValueSetOverride.getUrl()))
+            .name(StringUtils.trimToNull(draftValueSetOverride.getName()))
+            .build();
+    if (DraftValueSetOverrideUtil.getValueSetIdentifier(override) == null) {
+      throw new InvalidRequestException(
+          "A draft value set override requires an OID or a url for the value set.");
+    }
+    return override;
+  }
+
+  private boolean containsValueSet(List<DraftValueSetOverride> overrides, String identifier) {
+    return overrides.stream()
+        .map(DraftValueSetOverrideUtil::getValueSetIdentifier)
+        .filter(Objects::nonNull)
+        .anyMatch(identifier::equals);
+  }
+
+  private List<DraftValueSetOverride> save(
+      String measureId, List<DraftValueSetOverride> overrides) {
+    Measure updatedMeasure =
+        testCasePatchRepository.findAndModifyDraftValueSetOverrides(overrides, measureId);
+    return updatedMeasure == null ? List.copyOf(overrides) : getOverrides(updatedMeasure);
+  }
+}
