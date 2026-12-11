@@ -42,6 +42,8 @@ public class TestCaseService {
 
   private static final String QDM_PATIENT =
       "{\"qdmVersion\":\"5.6\",\"dataElements\":[],\"_id\":\"OBJECTID\"}";
+  private static final String CREATED_ON_VERSIONED_MEASURE =
+      "Test Case created on versioned measure";
 
   @Autowired
   public TestCaseService(
@@ -123,14 +125,21 @@ public class TestCaseService {
             accessToken,
             lenientPatientRefs);
 
-    if (enrichedTestCase != null && !measure.getMeasureMetaData().isDraft()) {
+    boolean versionedMeasure = !measure.getMeasureMetaData().isDraft();
+    if (enrichedTestCase != null && versionedMeasure) {
       enrichedTestCase.setCreatedBeforeVersioning(false);
     }
 
-    measureRepository.addOrUpdateTestCase(measureId, enrichedTestCase);
+    if (measureRepository.addOrUpdateTestCase(measureId, enrichedTestCase) == null) {
+      throw new ResourceNotFoundException("Measure", measureId);
+    }
 
-    actionLogService.logAction(
-        enrichedTestCase.getId(), TestCase.class, ActionType.CREATED, username);
+    actionLogService.logTestCaseAction(
+        enrichedTestCase.getId(),
+        ActionType.CREATED,
+        username,
+        measureId,
+        versionedMeasure ? CREATED_ON_VERSIONED_MEASURE : null);
     log.info(
         "User [{}] successfully created new test case with ID [{}] for the measure with ID[{}] ",
         username,
