@@ -211,6 +211,20 @@ class MeasureSetSearchRepositoryImplTest {
     assertEquals(5, aggregation.getPipeline().getOperations().size());
   }
 
+  @Test
+  void shouldOnlyReturnVersionsOfRequestedModel() {
+    MeasureSearchCriteria criteria =
+        MeasureSearchCriteria.builder().model("QI-Core v6.0.0").build();
+    when(mongoTemplate.aggregate(any(Aggregation.class), eq("measure"), eq(MeasureListDTO.class)))
+        .thenReturn(new AggregationResults<>(List.of(createDTO("Measure")), new Document()));
+
+    repository.findMeasuresByMeasureSetId(MEASURE_SET_ID, false, criteria);
+
+    ArgumentCaptor<Aggregation> captor = ArgumentCaptor.forClass(Aggregation.class);
+    verify(mongoTemplate).aggregate(captor.capture(), eq("measure"), eq(MeasureListDTO.class));
+    assertThat(captor.getValue().toString()).contains("QI-Core v6.0.0");
+  }
+
   private MeasureListDTO createDTO(String name) {
     MeasureListDTO dto = new MeasureListDTO();
     dto.setMeasureName(name);

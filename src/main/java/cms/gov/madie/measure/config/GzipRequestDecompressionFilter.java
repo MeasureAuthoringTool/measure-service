@@ -28,7 +28,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class GzipRequestDecompressionFilter extends OncePerRequestFilter {
 
-  /** Zip-bomb guard: the most a body may decompress to. Matches excel-export's 50mb limit. */
+  /** Guard to limit the most a body may decompress to. Matches excel-export's fifty mb limit. */
   static final long MAX_DECOMPRESSED_BYTES = 50L * 1024 * 1024;
 
   @Override

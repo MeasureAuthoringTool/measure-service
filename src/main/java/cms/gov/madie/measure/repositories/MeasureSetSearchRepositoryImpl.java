@@ -54,6 +54,10 @@ public class MeasureSetSearchRepositoryImpl implements MeasureSetSearchRepositor
       SearchUtils.appendAdditionalSearchCriteria(measureCriteria, measureSearchCriteria);
     }
 
+    if (measureSearchCriteria != null && StringUtils.isNotBlank(measureSearchCriteria.getModel())) {
+      measureCriteria.and("model").is(measureSearchCriteria.getModel());
+    }
+
     // if the request is from composite component view
     if (measureSearchCriteria != null && measureSearchCriteria.isFromCompositeMeasureComponent()) {
       // filter draft measures for composite measure components search
