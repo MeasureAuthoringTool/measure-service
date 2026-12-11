@@ -1462,6 +1462,31 @@ public class MeasureSearchServiceImplTest {
   }
 
   @Test
+  public void testCompositeFacetQueryPicksLatestVersionMatchingModelAndScoring() {
+    String model = ModelType.QI_CORE_6_0_0.getValue();
+    ArgumentCaptor<Aggregation> captor = stubAggregatesReturning(List.of(measure1));
+    MeasureSearchCriteria criteria =
+        MeasureSearchCriteria.builder()
+            .fromCompositeMeasureComponent(true)
+            .model(model)
+            .allowedScoringTypes(List.of("Proportion"))
+            .build();
+
+    measureAclRepository.searchMeasuresByCriteria(
+        "john", PageRequest.of(0, 10), criteria, List.of(OwnershipType.ALL));
+
+    verify(mongoTemplate)
+        .aggregate(
+            captor.capture(),
+            ArgumentMatchers.eq(Measure.class),
+            ArgumentMatchers.eq(FacetDTO.class));
+    String pipeline = captor.getValue().toString();
+    String beforeLatestPerFamily = pipeline.substring(0, pipeline.indexOf("$group"));
+    assertTrue(beforeLatestPerFamily.contains(model), "model filter");
+    assertTrue(beforeLatestPerFamily.contains("$expr"), "scoring filter");
+  }
+
+  @Test
   public void testSearchMeasuresWithSingleAllowedScoringType() {
 
     PageRequest pageRequest = PageRequest.of(0, 10);
