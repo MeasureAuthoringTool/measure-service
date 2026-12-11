@@ -39,6 +39,8 @@ import org.bson.types.ObjectId;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.ResponseEntity;
@@ -70,9 +72,7 @@ public class TestCaseServiceTest implements ResourceUtil {
 
   @Spy @InjectMocks private TestCaseService testCaseService;
 
-  @Captor private ArgumentCaptor<ActionType> actionTypeArgumentCaptor;
   @Captor private ArgumentCaptor<String> targetIdArgumentCaptor;
-  @Captor private ArgumentCaptor<Class> targetClassArgumentCaptor;
   @Captor private ArgumentCaptor<Measure> measureArgumentCaptor;
   @Captor private ArgumentCaptor<TestCase> testCaseCaptor;
 
@@ -113,8 +113,13 @@ public class TestCaseServiceTest implements ResourceUtil {
     measure.setActive(true);
   }
 
-  @Test
-  public void testPersistTestCase() {
+  @ParameterizedTest
+  @EnumSource(
+      value = ModelType.class,
+      names = {"QDM_5_6", "QI_CORE", "QI_CORE_6_0_0"})
+  void persistsTestCaseAndLogsCreatedWithNotesForVersionedMeasure(ModelType model) {
+    // given
+    measure.setModel(model.getValue());
     measure.setMeasureMetaData(MeasureMetaData.builder().draft(false).build());
     when(measureService.findActiveMeasureById(anyString())).thenReturn(measure);
     when(measureRepository.addOrUpdateTestCase(anyString(), any(TestCase.class)))
@@ -123,9 +128,14 @@ public class TestCaseServiceTest implements ResourceUtil {
             any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
         .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
 
+    // when
     TestCase persistTestCase =
         testCaseService.persistTestCase(testCase, measure.getId(), "test.user", "TOKEN");
-    verify(measureRepository, times(1))
+
+    // then
+    InOrder saveThenLog = inOrder(measureRepository, actionLogService);
+    saveThenLog
+        .verify(measureRepository)
         .addOrUpdateTestCase(eq(measure.getId()), testCaseCaptor.capture());
     TestCase capturedTestCase = testCaseCaptor.getValue();
     int lastModCompareTo =
@@ -140,15 +150,57 @@ public class TestCaseServiceTest implements ResourceUtil {
     assertFalse(capturedTestCase.isCreatedBeforeVersioning());
     assertNotNull(persistTestCase.getPatientId());
 
-    verify(actionLogService, times(1))
-        .logAction(
-            targetIdArgumentCaptor.capture(),
-            targetClassArgumentCaptor.capture(),
-            actionTypeArgumentCaptor.capture(),
-            anyString());
-    assertEquals(persistTestCase.getId(), targetIdArgumentCaptor.getValue());
-    assertEquals(TestCase.class, targetClassArgumentCaptor.getValue());
-    assertEquals(ActionType.CREATED, actionTypeArgumentCaptor.getValue());
+    saveThenLog
+        .verify(actionLogService)
+        .logTestCaseAction(
+            persistTestCase.getId(),
+            ActionType.CREATED,
+            "test.user",
+            measure.getId(),
+            "Test Case created on versioned measure");
+  }
+
+  @Test
+  void logsCreatedWithoutNotesForDraftMeasure() {
+    // given
+    when(measureService.findActiveMeasureById(measure.getId())).thenReturn(measure);
+    when(measureRepository.addOrUpdateTestCase(eq(measure.getId()), any(TestCase.class)))
+        .thenReturn(measure);
+    when(testCaseValidationService.validateTestCaseAsResource(
+            any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
+
+    // when
+    TestCase created =
+        testCaseService.persistTestCase(testCase, measure.getId(), "test.user", "TOKEN");
+
+    // then
+    verify(actionLogService)
+        .logTestCaseAction(
+            created.getId(), ActionType.CREATED, "test.user", measure.getId(), (String) null);
+  }
+
+  @Test
+  void doesNotLogCreatedWhenMeasureWriteFindsNoMeasure() {
+    // given
+    measure.getMeasureMetaData().setDraft(false);
+    when(measureService.findActiveMeasureById(measure.getId())).thenReturn(measure);
+    when(measureRepository.addOrUpdateTestCase(eq(measure.getId()), any(TestCase.class)))
+        .thenReturn(null);
+    when(testCaseValidationService.validateTestCaseAsResource(
+            any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
+
+    // when
+    var exception =
+        assertThrows(
+            ResourceNotFoundException.class,
+            () -> testCaseService.persistTestCase(testCase, measure.getId(), "test.user", "TOKEN"));
+
+    // then
+    assertThat(
+        exception.getMessage(), is(equalTo("Could not find Measure with id: " + measure.getId())));
+    verifyNoInteractions(actionLogService);
   }
 
   @Test

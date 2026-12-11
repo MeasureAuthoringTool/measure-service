@@ -2,6 +2,7 @@ package cms.gov.madie.measure.services;
 
 import cms.gov.madie.measure.repositories.MeasureActionLogRepository;
 import cms.gov.madie.measure.repositories.MeasureSetActionLogRepository;
+import cms.gov.madie.measure.repositories.TestCaseActionLogRepository;
 import cms.gov.madie.measure.utils.ActionLogCollectionType;
 import gov.cms.madie.models.common.*;
 import lombok.RequiredArgsConstructor;
@@ -9,8 +10,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Slf4j
@@ -20,6 +23,7 @@ public class ActionLogService {
 
   private final MeasureActionLogRepository measureActionLogRepository;
   private final MeasureSetActionLogRepository measureSetActionLogRepository;
+  private final TestCaseActionLogRepository testCaseActionLogRepository;
 
   public boolean logAction(
       final String targetId,
@@ -106,5 +110,36 @@ public class ActionLogService {
             .toList();
 
     return combinedActionLogs;
+  }
+
+  public boolean logTestCaseAction(
+      String targetId,
+      ActionType actionType,
+      String userId,
+      String measureId,
+      String... additionalActionMessage) {
+    Action action =
+        Action.builder()
+            .actionType(actionType)
+            .performedBy(userId)
+            .performedAt(Instant.now())
+            .additionalActionMessage(joinActionMessages(additionalActionMessage))
+            .build();
+    return testCaseActionLogRepository.pushEvent(measureId, targetId, action);
+  }
+
+  /**
+   * Joins non-blank action messages with commas, ignoring null entries. Returns {@code null} if no
+   * message remains so the action log has no additional notes.
+   */
+  private static String joinActionMessages(String... messages) {
+    if (messages == null) {
+      return null;
+    }
+    String joined =
+        Arrays.stream(messages)
+            .filter(message -> message != null && !message.isBlank())
+            .collect(Collectors.joining(", "));
+    return joined.isEmpty() ? null : joined;
   }
 }

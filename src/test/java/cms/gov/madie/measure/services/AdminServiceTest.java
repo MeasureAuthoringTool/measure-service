@@ -7,6 +7,7 @@ import cms.gov.madie.measure.repositories.ExportRepository;
 import cms.gov.madie.measure.repositories.MeasureLockRepository;
 import cms.gov.madie.measure.repositories.MeasureRepository;
 import cms.gov.madie.measure.repositories.MeasureSetRepository;
+import cms.gov.madie.measure.repositories.TestCaseActionLogRepository;
 import cms.gov.madie.measure.repositories.TestCaseLockRepository;
 import gov.cms.madie.models.common.ModelType;
 import gov.cms.madie.models.measure.Export;
@@ -41,6 +42,7 @@ class AdminServiceTest {
   @Mock private MongoGridFsService mongoGridFsService;
   @Mock private MeasureLockRepository measureLockRepository;
   @Mock private TestCaseLockRepository testCaseLockRepository;
+  @Mock private TestCaseActionLogRepository testCaseActionLogRepository;
   @InjectMocks private AdminService adminService;
 
   private final String incorrectCodeSystemValue =
@@ -219,6 +221,7 @@ class AdminServiceTest {
 
   @Test
   void deleteMeasuresByOwnersDeletesEverythingForTheOwners() {
+    // given
     MeasureSet setOne = measureSet("set-1", "testuser1");
     MeasureSet setTwo = measureSet("set-2", "testuser2");
     Measure measureOne = measureIn("set-1", "measure-1", "tc-1", "tc-2");
@@ -241,14 +244,15 @@ class AdminServiceTest {
         .thenReturn(2L);
     when(actionLogRepository.deleteActionLogsByTargetIds(anyCollection(), eq(MeasureSet.class)))
         .thenReturn(2L);
-    when(actionLogRepository.deleteActionLogsByTargetIds(anyCollection(), eq(TestCase.class)))
-        .thenReturn(3L);
+    when(testCaseActionLogRepository.deleteByMeasureIdIn(anyCollection())).thenReturn(3L);
     when(measureLockRepository.deleteByMeasureIdIn(anyCollection())).thenReturn(1L);
     when(testCaseLockRepository.deleteByMeasureIdIn(anyCollection())).thenReturn(4L);
 
+    // when
     DeleteMeasuresByOwnersResult result =
         adminService.deleteMeasuresByOwners(List.of("testuser1", "testuser2"), "admin");
 
+    // then
     assertThat(result.getMeasureSetCount(), is(2));
     assertThat(result.getMeasureCount(), is(2));
     assertThat(result.getExportCount(), is(1));
@@ -272,14 +276,17 @@ class AdminServiceTest {
 
   @Test
   void deleteMeasuresByOwnersScopesActionLogsToTheDeletedRecords() {
+    // given
     when(measureSetRepository.findAllByOwnerIn(List.of("testuser1")))
         .thenReturn(List.of(measureSet("set-1", "testuser1")));
     when(measureRepository.findByMeasureSetIdIn(List.of("set-1")))
         .thenReturn(List.of(measureIn("set-1", "measure-1", "tc-1", "tc-2")));
     when(exportRepository.findAllByMeasureIdIn(List.of("measure-1"))).thenReturn(List.of());
 
+    // when
     adminService.deleteMeasuresByOwners(List.of("testuser1"), "admin");
 
+    // then
     ArgumentCaptor<Collection<String>> targetIds = ArgumentCaptor.forClass(Collection.class);
     verify(actionLogRepository).deleteActionLogsByTargetIds(targetIds.capture(), eq(Measure.class));
     assertThat(targetIds.getValue(), is(List.of("measure-1")));
@@ -288,9 +295,7 @@ class AdminServiceTest {
         .deleteActionLogsByTargetIds(targetIds.capture(), eq(MeasureSet.class));
     assertThat(targetIds.getValue(), is(List.of("set-1")));
 
-    verify(actionLogRepository)
-        .deleteActionLogsByTargetIds(targetIds.capture(), eq(TestCase.class));
-    assertThat(targetIds.getValue(), is(List.of("tc-1", "tc-2")));
+    verify(testCaseActionLogRepository).deleteByMeasureIdIn(List.of("measure-1"));
   }
 
   @Test
