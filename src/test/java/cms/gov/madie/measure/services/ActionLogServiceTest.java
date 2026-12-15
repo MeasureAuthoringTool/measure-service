@@ -2,6 +2,7 @@ package cms.gov.madie.measure.services;
 
 import cms.gov.madie.measure.repositories.MeasureActionLogRepository;
 import cms.gov.madie.measure.repositories.MeasureSetActionLogRepository;
+import cms.gov.madie.measure.repositories.TestCaseActionLogRepository;
 import cms.gov.madie.measure.utils.ActionLogCollectionType;
 import gov.cms.madie.models.common.Action;
 import gov.cms.madie.models.common.ActionType;
@@ -16,12 +17,18 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
+
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -31,11 +38,95 @@ class ActionLogServiceTest {
 
   @Mock MeasureActionLogRepository measureActionLogRepository;
   @Mock MeasureSetActionLogRepository measureSetActionLogRepository;
+  @Mock TestCaseActionLogRepository testCaseActionLogRepository;
   @InjectMocks ActionLogService actionLogService;
 
   @Captor private ArgumentCaptor<Action> actionArgumentCaptor;
   @Captor private ArgumentCaptor<String> stringArgumentCaptor;
   @Captor private ArgumentCaptor<String> collectionArgumentCaptor;
+
+  @Test
+  void recordsCreatedActionWithTestCaseAndMeasureIds() {
+    // given
+    when(testCaseActionLogRepository.pushEvent(eq("measure"), eq("case"), any(Action.class)))
+        .thenReturn(true);
+    Instant before = Instant.now();
+
+    // when
+    boolean recorded =
+        actionLogService.logTestCaseAction("case", ActionType.CREATED, "harp", "measure");
+    Instant after = Instant.now();
+
+    // then
+    assertThat(recorded, is(true));
+    verify(testCaseActionLogRepository)
+        .pushEvent(eq("measure"), eq("case"), actionArgumentCaptor.capture());
+    Action action = actionArgumentCaptor.getValue();
+    assertThat(action.getActionType(), is(equalTo(ActionType.CREATED)));
+    assertThat(action.getPerformedBy(), is(equalTo("harp")));
+    assertThat(action.getAdditionalActionMessage(), is(nullValue()));
+    assertThat(action.getPerformedAt(), is(greaterThanOrEqualTo(before)));
+    assertThat(action.getPerformedAt(), is(lessThanOrEqualTo(after)));
+  }
+
+  @Test
+  void recordsTestCaseActionWithAdditionalActionMessage() {
+    // given
+    when(testCaseActionLogRepository.pushEvent(eq("measure"), eq("case"), any(Action.class)))
+        .thenReturn(true);
+
+    // when
+    boolean recorded =
+        actionLogService.logTestCaseAction(
+            "case",
+            ActionType.CREATED,
+            "harp",
+            "measure",
+            "Test Case created on versioned measure");
+
+    // then
+    assertThat(recorded, is(true));
+    verify(testCaseActionLogRepository)
+        .pushEvent(eq("measure"), eq("case"), actionArgumentCaptor.capture());
+    assertThat(
+        actionArgumentCaptor.getValue().getAdditionalActionMessage(),
+        is(equalTo("Test Case created on versioned measure")));
+  }
+
+  @Test
+  void joinsTestCaseActionMessagesSkippingNullAndBlankValues() {
+    // given
+    when(testCaseActionLogRepository.pushEvent(eq("measure"), eq("case"), any(Action.class)))
+        .thenReturn(true);
+
+    // when
+    actionLogService.logTestCaseAction(
+        "case", ActionType.CREATED, "harp", "measure", "first", null, " ", "second");
+
+    // then
+    verify(testCaseActionLogRepository)
+        .pushEvent(eq("measure"), eq("case"), actionArgumentCaptor.capture());
+    assertThat(
+        actionArgumentCaptor.getValue().getAdditionalActionMessage(), is(equalTo("first, second")));
+  }
+
+  @Test
+  void recordsTestCaseActionWithoutMessageWhenMessagesAreNull() {
+    // given
+    when(testCaseActionLogRepository.pushEvent(eq("measure"), eq("case"), any(Action.class)))
+        .thenReturn(true);
+
+    // when
+    boolean recorded =
+        actionLogService.logTestCaseAction(
+            "case", ActionType.CREATED, "harp", "measure", (String[]) null);
+
+    // then
+    assertThat(recorded, is(true));
+    verify(testCaseActionLogRepository)
+        .pushEvent(eq("measure"), eq("case"), actionArgumentCaptor.capture());
+    assertThat(actionArgumentCaptor.getValue().getAdditionalActionMessage(), is(nullValue()));
+  }
 
   @Test
   void testLogActionReturnsTrue() {

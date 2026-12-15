@@ -7,6 +7,7 @@ import cms.gov.madie.measure.repositories.ExportRepository;
 import cms.gov.madie.measure.repositories.MeasureLockRepository;
 import cms.gov.madie.measure.repositories.MeasureRepository;
 import cms.gov.madie.measure.repositories.MeasureSetRepository;
+import cms.gov.madie.measure.repositories.TestCaseActionLogRepository;
 import cms.gov.madie.measure.repositories.TestCaseLockRepository;
 import gov.cms.madie.models.common.ModelType;
 import gov.cms.madie.models.measure.Export;
@@ -38,6 +39,7 @@ public class AdminService {
   private final MongoGridFsService mongoGridFsService;
   private final MeasureLockRepository measureLockRepository;
   private final TestCaseLockRepository testCaseLockRepository;
+  private final TestCaseActionLogRepository testCaseActionLogRepository;
 
   /**
    * Hard deletes everything MADiE holds for the given owners: their measure sets, every measure in
@@ -73,15 +75,6 @@ public class AdminService {
     List<String> measureSetIds = measureSets.stream().map(MeasureSet::getMeasureSetId).toList();
     List<Measure> measures = measureRepository.findByMeasureSetIdIn(measureSetIds);
     List<String> measureIds = measures.stream().map(Measure::getId).toList();
-    // Test cases ids to clear the separate testCaseActionLog collection.
-    List<String> testCaseIds =
-        measures.stream()
-            .map(Measure::getTestCases)
-            .filter(CollectionUtils::isNotEmpty)
-            .flatMap(List::stream)
-            .map(TestCase::getId)
-            .filter(Objects::nonNull)
-            .toList();
 
     List<Export> exports =
         measureIds.isEmpty() ? List.of() : exportRepository.findAllByMeasureIdIn(measureIds);
@@ -116,7 +109,7 @@ public class AdminService {
     long measureSetActionLogCount =
         actionLogRepository.deleteActionLogsByTargetIds(measureSetIds, MeasureSet.class);
     long testCaseActionLogCount =
-        actionLogRepository.deleteActionLogsByTargetIds(testCaseIds, TestCase.class);
+        measureIds.isEmpty() ? 0L : testCaseActionLogRepository.deleteByMeasureIdIn(measureIds);
 
     long measureLockCount = 0L;
     long testCaseLockCount = 0L;
