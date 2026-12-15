@@ -470,11 +470,19 @@ public class VersionService {
   }
 
   /**
-   * Validates draft transitions between QI-Core 4.1.1, QI-Core 6.0.0, and US Quality Core 0.5.0.
+   * Determines whether a measure can be drafted to the requested model. Non-QDM measures cannot be
+   * drafted to QDM.
+   *
+   * @param measure the source measure
+   * @param model the target model
+   * @return whether the draft transition is allowed
    */
   private boolean isValidDraftableVersion(Measure measure, String model) {
     ModelType source = ModelType.valueOfName(measure.getModel());
     ModelType target = ModelType.valueOfName(model);
+    if (source != ModelType.QDM_5_6 && target == ModelType.QDM_5_6) {
+      return false;
+    }
     if (source == ModelType.US_QUALITY_CORE_0_5_0) {
       return target != ModelType.QI_CORE && target != ModelType.QI_CORE_6_0_0;
     }

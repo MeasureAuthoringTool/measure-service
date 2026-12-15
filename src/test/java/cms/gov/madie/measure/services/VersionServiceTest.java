@@ -1071,8 +1071,9 @@ public class VersionServiceTest {
                             Arguments.of(
                                 source,
                                 target,
-                                !blockedTransitions.contains(
-                                    source.name() + "->" + target.name()))));
+                                !blockedTransitions.contains(source.name() + "->" + target.name())
+                                    && (target != ModelType.QDM_5_6
+                                        || source == ModelType.QDM_5_6))));
   }
 
   @ParameterizedTest(name = "{0} -> {1}: allowed={2}")
@@ -1941,48 +1942,26 @@ public class VersionServiceTest {
   }
 
   @Test
-  public void testCreateQiCore600DraftSuccessfully() {
+  public void testCreateQiCore600DraftToQdmIsNotAllowed() {
     Measure versionedMeasure = buildBasicMeasure();
     versionedMeasure.setModel(ModelType.QI_CORE_6_0_0.getValue());
-
-    Measure versionedCopy =
-        versionedMeasure.toBuilder()
-            .id("2")
-            .versionId("13-13-13-13")
-            .measureName("Test")
-            .measureMetaData(MeasureMetaData.builder().draft(true).build())
-            .groups(List.of())
-            .testCases(List.of())
-            .reviewMetaData(new ReviewMetaData())
-            .build();
 
     when(measureRepository.findById(anyString())).thenReturn(Optional.of(versionedMeasure));
     when(measureRepository.existsByMeasureSetIdAndActiveAndMeasureMetaDataDraft(
             anyString(), anyBoolean(), anyBoolean()))
         .thenReturn(false);
-    when(measureRepository.save(any(Measure.class))).thenReturn(versionedCopy);
-    when(actionLogService.logAction(anyString(), any(), any(), anyString(), anyString()))
-        .thenReturn(true);
 
-    Measure draft =
-        versionService.createDraft(
-            versionedMeasure.getId(),
-            "Test",
-            ModelType.QDM_5_6.getValue(),
-            "test-user",
-            TEST_ACCESS_TOKEN);
-
-    assertThat(draft.getMeasureName(), is(equalTo("Test")));
-    // draft flag to true
-    assertThat(draft.getMeasureMetaData().isDraft(), is(equalTo(true)));
-    assertThat(draft.getReviewMetaData().getLastReviewDate(), is(equalTo(null)));
-    assertThat(draft.getReviewMetaData().getApprovalDate(), is(equalTo(null)));
-    // version remains same
-    assertThat(draft.getVersion().getMajor(), is(equalTo(2)));
-    assertThat(draft.getVersion().getMinor(), is(equalTo(3)));
-    assertThat(draft.getVersion().getRevisionNumber(), is(equalTo(1)));
-    assertThat(draft.getGroups().size(), is(equalTo(0)));
-    assertThat(draft.getTestCases().size(), is(equalTo(0)));
+    assertThrows(
+        MeasureNotDraftableException.class,
+        () ->
+            versionService.createDraft(
+                versionedMeasure.getId(),
+                "Test",
+                ModelType.QDM_5_6.getValue(),
+                "test-user",
+                TEST_ACCESS_TOKEN));
+    verify(measureRepository, never()).save(any(Measure.class));
+    verifyNoInteractions(actionLogService, testCaseValidationService, sequenceService);
   }
 
   @Test
