@@ -229,7 +229,7 @@ public class TestCaseService {
   }
 
   // common method 2 for two overloading updateTestCase() method
-  private void handleTestCasesForUpdate(
+  private boolean handleTestCasesForUpdate(
       TestCase testCase, String measureId, String username, Measure measure) {
     TestCaseServiceUtil.checkTestCaseSpecialCharacters(testCase);
     if (measure.getTestCases() == null) {
@@ -261,6 +261,7 @@ public class TestCaseService {
         testCase.setPatientId(UUID.randomUUID());
       }
     }
+    return existingOpt.isPresent();
   }
 
   // common method 3 for two overloading updateTestCase() method
@@ -281,12 +282,37 @@ public class TestCaseService {
     return validatedTestCase;
   }
 
-  // overloading method
+  /**
+   * Saves a user-initiated test case update and records test case history once the write succeeds:
+   * UPDATED for an existing test case, or CREATED when the update inserts a new one. Only the user
+   * Save path records history; other callers should use {@link #updateTestCase(TestCase, String,
+   * String, String, String)}.
+   */
+  public TestCase saveTestCaseUpdate(
+      TestCase testCase, String measureId, String username, String accessToken) {
+    return updateTestCase(
+        testCase, measureId, username, accessToken, TestCaseServiceUtil.SAVE, true);
+  }
+
+  /**
+   * Updates a test case without recording test case history. Used by system-driven updates (for
+   * example shift dates) whose history, if any, is recorded by the caller.
+   */
   public TestCase updateTestCase(
       TestCase testCase, String measureId, String username, String accessToken, String queueType) {
+    return updateTestCase(testCase, measureId, username, accessToken, queueType, false);
+  }
+
+  private TestCase updateTestCase(
+      TestCase testCase,
+      String measureId,
+      String username,
+      String accessToken,
+      String queueType,
+      boolean recordSaveHistory) {
     Measure measure = getAndCheckMeasure(measureId, testCase.getId(), username);
 
-    handleTestCasesForUpdate(testCase, measureId, username, measure);
+    boolean existingTestCase = handleTestCasesForUpdate(testCase, measureId, username, measure);
 
     boolean isQiCoreModel =
         ModelType.QI_CORE.getValue().equalsIgnoreCase(measure.getModel())
@@ -319,6 +345,9 @@ public class TestCaseService {
                   "Unable to add or update test case [%s] for measure [%s]",
                   testCase.getId(), measureId));
         }
+        if (recordSaveHistory) {
+          recordTestCaseSaveHistory(testCase, measure, username, existingTestCase);
+        }
         log.info(
             "User [{}] successfully updated the test case with ID [{}] for the measure with ID[{}] ",
             username,
@@ -328,7 +357,26 @@ public class TestCaseService {
             measure, testCase, queueType, accessToken);
       }
     }
-    return validateAndSave(testCase, measure, username, accessToken);
+    TestCase savedTestCase = validateAndSave(testCase, measure, username, accessToken);
+    if (recordSaveHistory) {
+      recordTestCaseSaveHistory(savedTestCase, measure, username, existingTestCase);
+    }
+    return savedTestCase;
+  }
+
+  private void recordTestCaseSaveHistory(
+      TestCase savedTestCase, Measure measure, String username, boolean existingTestCase) {
+    if (existingTestCase) {
+      actionLogService.logTestCaseAction(
+          savedTestCase.getId(), ActionType.UPDATED, username, measure.getId());
+    } else {
+      actionLogService.logTestCaseAction(
+          savedTestCase.getId(),
+          ActionType.CREATED,
+          username,
+          measure.getId(),
+          measure.getMeasureMetaData().isDraft() ? null : CREATED_ON_VERSIONED_MEASURE);
+    }
   }
 
   public TestCase getTestCase(

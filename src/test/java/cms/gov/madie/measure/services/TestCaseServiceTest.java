@@ -41,8 +41,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.ResponseEntity;
 
 import java.util.*;
@@ -200,6 +202,227 @@ public class TestCaseServiceTest implements ResourceUtil {
     // then
     assertThat(
         exception.getMessage(), is(equalTo("Could not find Measure with id: " + measure.getId())));
+    verifyNoInteractions(actionLogService);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ModelType.class,
+      names = {"QDM_5_6", "QI_CORE"})
+  void logsUpdatedAfterSynchronousSave(ModelType model) {
+    // given
+    measure.setModel(model.getValue());
+    measure.setTestCases(new ArrayList<>(List.of(testCase)));
+    when(measureService.findMeasureById(measure.getId())).thenReturn(measure);
+    when(testCaseValidationService.validateTestCaseAsResource(
+            any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
+
+    // when
+    TestCase saved =
+        testCaseService.saveTestCaseUpdate(testCase, measure.getId(), "test.user", "TOKEN");
+
+    // then
+    InOrder saveThenLog = inOrder(measureRepository, actionLogService);
+    saveThenLog.verify(measureRepository).save(any(Measure.class));
+    saveThenLog
+        .verify(actionLogService)
+        .logTestCaseAction(saved.getId(), ActionType.UPDATED, "test.user", measure.getId());
+    assertThat(saved.getId(), is(equalTo("TESTID")));
+    verifyNoMoreInteractions(actionLogService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void startsValidationAfterQiCore6SaveRegardlessOfHistoryResult(boolean historyRecorded) {
+    // given
+    measure.setModel(ModelType.QI_CORE_6_0_0.getValue());
+    measure.setTestCases(new ArrayList<>(List.of(testCase)));
+    testCase.setJson("{\"resourceType\": \"Bundle\", \"type\": \"collection\"}");
+    when(measureService.findMeasureById(measure.getId())).thenReturn(measure);
+    when(measureRepository.addOrUpdateTestCase(eq(measure.getId()), any(TestCase.class)))
+        .thenReturn(measure);
+    when(actionLogService.logTestCaseAction(
+            testCase.getId(), ActionType.UPDATED, "test.user", measure.getId()))
+        .thenReturn(historyRecorded);
+    when(testCaseValidationService.validateResourceAsynchronously(
+            any(), any(TestCase.class), eq(TestCaseServiceUtil.SAVE), anyString()))
+        .thenAnswer(invocation -> invocation.getArgument(1, TestCase.class));
+
+    // when
+    TestCase saved =
+        testCaseService.saveTestCaseUpdate(testCase, measure.getId(), "test.user", "TOKEN");
+
+    // then
+    InOrder saveLogValidate =
+        inOrder(measureRepository, actionLogService, testCaseValidationService);
+    saveLogValidate.verify(measureRepository).addOrUpdateTestCase(measure.getId(), testCase);
+    saveLogValidate
+        .verify(actionLogService)
+        .logTestCaseAction(saved.getId(), ActionType.UPDATED, "test.user", measure.getId());
+    saveLogValidate
+        .verify(testCaseValidationService)
+        .validateResourceAsynchronously(measure, testCase, TestCaseServiceUtil.SAVE, "TOKEN");
+    assertThat(saved.getId(), is(equalTo("TESTID")));
+    verifyNoMoreInteractions(actionLogService);
+  }
+
+  @Test
+  void logsUpdatedWhenQiCore6ValidationSetupFailsAfterSave() {
+    // given
+    measure.setModel(ModelType.QI_CORE_6_0_0.getValue());
+    measure.setTestCases(new ArrayList<>(List.of(testCase)));
+    testCase.setJson("{\"resourceType\": \"Bundle\", \"type\": \"collection\"}");
+    when(measureService.findMeasureById(measure.getId())).thenReturn(measure);
+    when(measureRepository.addOrUpdateTestCase(measure.getId(), testCase)).thenReturn(measure);
+    when(actionLogService.logTestCaseAction(
+            testCase.getId(), ActionType.UPDATED, "test.user", measure.getId()))
+        .thenReturn(true);
+    var failure = new DataAccessResourceFailureException("Unable to mark validation pending");
+    when(testCaseValidationService.validateResourceAsynchronously(
+            measure, testCase, TestCaseServiceUtil.SAVE, "TOKEN"))
+        .thenThrow(failure);
+
+    // when
+    var exception =
+        assertThrows(
+            DataAccessResourceFailureException.class,
+            () ->
+                testCaseService.saveTestCaseUpdate(
+                    testCase, measure.getId(), "test.user", "TOKEN"));
+
+    // then
+    assertThat(exception, is(equalTo(failure)));
+    InOrder saveLogValidate =
+        inOrder(measureRepository, actionLogService, testCaseValidationService);
+    saveLogValidate.verify(measureRepository).addOrUpdateTestCase(measure.getId(), testCase);
+    saveLogValidate
+        .verify(actionLogService)
+        .logTestCaseAction(testCase.getId(), ActionType.UPDATED, "test.user", measure.getId());
+    saveLogValidate
+        .verify(testCaseValidationService)
+        .validateResourceAsynchronously(measure, testCase, TestCaseServiceUtil.SAVE, "TOKEN");
+  }
+
+  @Test
+  void logsCreatedWithNewIdWhenUpdateUpsertsOnDraftMeasure() {
+    // given
+    when(measureService.findMeasureById(measure.getId())).thenReturn(measure);
+    when(testCaseValidationService.validateTestCaseAsResource(
+            any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
+
+    // when
+    TestCase saved =
+        testCaseService.saveTestCaseUpdate(testCase, measure.getId(), "test.user", "TOKEN");
+
+    // then
+    assertThat(saved.getId(), is(not(equalTo("TESTID"))));
+    verify(measureService).findMeasureById(measure.getId());
+    verify(actionLogService)
+        .logTestCaseAction(
+            saved.getId(), ActionType.CREATED, "test.user", measure.getId(), (String) null);
+    verifyNoMoreInteractions(actionLogService);
+  }
+
+  @Test
+  void logsCreatedWithNotesWhenUpdateUpsertsOnVersionedMeasure() {
+    // given
+    measure.setMeasureMetaData(MeasureMetaData.builder().draft(false).build());
+    when(measureService.findMeasureById(measure.getId())).thenReturn(measure);
+    when(testCaseValidationService.validateTestCaseAsResource(
+            any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
+
+    // when
+    TestCase saved =
+        testCaseService.saveTestCaseUpdate(testCase, measure.getId(), "test.user", "TOKEN");
+
+    // then
+    assertThat(saved.getId(), is(not(equalTo("TESTID"))));
+    verify(measureService).findMeasureById(measure.getId());
+    verify(actionLogService)
+        .logTestCaseAction(
+            saved.getId(),
+            ActionType.CREATED,
+            "test.user",
+            measure.getId(),
+            "Test Case created on versioned measure");
+    verifyNoMoreInteractions(actionLogService);
+  }
+
+  @Test
+  void doesNotLogUpdatedWhenSaveFails() {
+    // given
+    measure.setTestCases(new ArrayList<>(List.of(testCase)));
+    when(measureService.findMeasureById(measure.getId())).thenReturn(measure);
+    when(testCaseValidationService.validateTestCaseAsResource(
+            any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
+    when(measureRepository.save(any(Measure.class)))
+        .thenThrow(new DataAccessResourceFailureException("MongoDB unavailable"));
+
+    // when
+    var exception =
+        assertThrows(
+            DataAccessResourceFailureException.class,
+            () ->
+                testCaseService.saveTestCaseUpdate(
+                    testCase, measure.getId(), "test.user", "TOKEN"));
+
+    // then
+    assertThat(exception.getMessage(), is(equalTo("MongoDB unavailable")));
+    verifyNoInteractions(actionLogService);
+  }
+
+  @Test
+  void doesNotLogUpdatedOrValidateWhenQiCore6WriteFindsNoMeasure() {
+    // given
+    measure.setModel(ModelType.QI_CORE_6_0_0.getValue());
+    measure.setTestCases(new ArrayList<>(List.of(testCase)));
+    testCase.setJson("{\"resourceType\": \"Bundle\", \"type\": \"collection\"}");
+    when(measureService.findMeasureById(measure.getId())).thenReturn(measure);
+    when(measureRepository.addOrUpdateTestCase(eq(measure.getId()), any(TestCase.class)))
+        .thenReturn(null);
+
+    // when
+    var exception =
+        assertThrows(
+            ResourceNotFoundException.class,
+            () ->
+                testCaseService.saveTestCaseUpdate(
+                    testCase, measure.getId(), "test.user", "TOKEN"));
+
+    // then
+    assertThat(
+        exception.getMessage(),
+        is(
+            equalTo(
+                "Unable to add or update test case [TESTID] for measure ["
+                    + measure.getId()
+                    + "]")));
+    verifyNoInteractions(actionLogService);
+    verify(testCaseValidationService, never())
+        .validateResourceAsynchronously(any(), any(TestCase.class), anyString(), anyString());
+  }
+
+  @Test
+  void updateTestCaseDoesNotLogActionHistory() {
+    // given
+    measure.setTestCases(new ArrayList<>(List.of(testCase)));
+    when(measureService.findMeasureById(measure.getId())).thenReturn(measure);
+    when(testCaseValidationService.validateTestCaseAsResource(
+            any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
+
+    // when
+    TestCase updated =
+        testCaseService.updateTestCase(
+            testCase, measure.getId(), "test.user", "TOKEN", TestCaseServiceUtil.SAVE);
+
+    // then
+    assertThat(updated.getId(), is(equalTo("TESTID")));
+    verify(measureRepository).save(any(Measure.class));
     verifyNoInteractions(actionLogService);
   }
 
