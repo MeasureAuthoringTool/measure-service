@@ -210,7 +210,7 @@ public class ExportController {
   }
 
   /**
-   * Non-blocking poll for a QRDA export. Returns 202 with status PENDING while the export is still
+   * Non-blocking poll for a QRDA export. Returns 200 with status PENDING while the export is still
    * running, 200 with the zip once complete, or the mapped error if the export failed. The job is
    * evicted from the cache once its outcome has been delivered.
    */
@@ -233,7 +233,7 @@ public class ExportController {
     try {
       qrdaPackage = job.getResult().join(); // already done, does not block
     } catch (CompletionException ex) {
-      log.error("Failed to export QRDA for measure [{}]", jobId, ex);
+      log.error("Failed to export QRDA for measure [{}], job [{}]", jobId, job.getJobId(), ex);
       throw ex.getCause() instanceof RuntimeException cause ? cause : ex;
     }
 
