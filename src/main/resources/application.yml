@@ -18,6 +18,8 @@ server:
     context-path: /api
 
 madie:
+  qdm-observation-backfill:
+    report-directory: ${QDM_OBSERVATION_REPORT_DIRECTORY:.}
   admin:
     concurrency-limit: ${MADIE_ADMIN_CONCURRENCY_LIMIT:5}
   allowedApi: http://localhost:9000
