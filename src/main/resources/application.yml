@@ -76,6 +76,9 @@ madie:
     queue-size: ${MADIE_ASYNC_QUEUE_SIZE:300}
     max-pool-size: ${MADIE_ASYNC_MAX_POOL_SIZE:120}
     shutdown-wait-seconds: ${MADIE_ASYNC_SHUTDOWN_WAIT_SECONDS:300}
+  qrda-export:
+    # max lifetime of a cached QRDA export
+    job-ttl-minutes: ${MADIE_QRDA_EXPORT_JOB_TTL_MINUTES:5}
 
 management:
   endpoints:

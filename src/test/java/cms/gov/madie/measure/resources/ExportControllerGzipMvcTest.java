@@ -22,6 +22,7 @@ import cms.gov.madie.measure.services.ExcelClient;
 import cms.gov.madie.measure.services.ExportService;
 import cms.gov.madie.measure.services.FhirServicesClient;
 import cms.gov.madie.measure.services.MeasureService;
+import cms.gov.madie.measure.services.QrdaExportJobService;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -61,6 +62,7 @@ class ExportControllerGzipMvcTest {
   @MockitoBean private MeasureService measureService;
   @MockitoBean private ActionLogService actionLogService;
   @MockitoBean private UserServiceClient userServiceClient;
+  @MockitoBean private QrdaExportJobService qrdaExportJobService;
 
   @Test
   void excelExportAcceptsGzipBody() throws Exception {

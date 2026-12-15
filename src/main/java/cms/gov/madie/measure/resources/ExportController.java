@@ -1,17 +1,22 @@
 package cms.gov.madie.measure.resources;
 
+import java.net.URI;
 import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletionException;
 
 import cms.gov.madie.measure.clients.UserServiceClient;
 import cms.gov.madie.measure.config.security.RoleConstants;
 import cms.gov.madie.measure.dto.excel.TestCaseExcelExportDTO;
+import cms.gov.madie.measure.dto.qrda.QrdaExportJob;
+import cms.gov.madie.measure.dto.qrda.QrdaExportJobResponse;
 import cms.gov.madie.measure.dto.qrda.QrdaRequestDTO;
 import cms.gov.madie.measure.services.ActionLogService;
 import cms.gov.madie.measure.services.ExcelClient;
 import cms.gov.madie.measure.services.ExportService;
 import cms.gov.madie.measure.services.MeasureService;
+import cms.gov.madie.measure.services.QrdaExportJobService;
 import gov.cms.madie.models.common.ActionType;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -46,6 +51,7 @@ public class ExportController {
   private final MeasureService measureService;
   private final ActionLogService actionLogService;
   private final UserServiceClient userServiceClient;
+  private final QrdaExportJobService qrdaExportJobService;
 
   /**
    * Builds the additional action message for an export audit log entry: the export type the user
@@ -162,42 +168,89 @@ public class ExportController {
     return exportResponse;
   }
 
-  @PutMapping(path = "/measures/{id}/test-cases/qrda", produces = "application/zip")
-  public ResponseEntity<byte[]> getQRDA(
+  /**
+   * Starts a QRDA export in the background and returns 202 with a job id. The UI then polls {@code
+   * GET /measures/{id}/test-cases/qrda/{jobId}} until the zip is returned.
+   */
+  @PutMapping(path = "/measures/{id}/test-cases/qrda")
+  public ResponseEntity<QrdaExportJobResponse> getQRDA(
       Principal principal,
       @PathVariable("id") String id,
       @RequestBody QrdaRequestDTO requestDTO,
       @RequestHeader("Authorization") String accessToken) {
 
     final String username = principal.getName().toLowerCase();
-    byte[] qrdaPackage;
 
     log.info("User [{}] is attempting to export QRDA for measure [{}]", username, id);
 
-    Optional<Measure> measureOptional = measureRepository.findById(id);
-
-    if (measureOptional.isEmpty()) {
+    if (!measureRepository.existsById(id)) {
       throw new ResourceNotFoundException("Measure", id);
     }
 
-    qrdaPackage = exportService.getQRDA(requestDTO, accessToken);
+    // resolve on the request thread: the token may expire while the export runs, and a failure here
+    // must not discard an otherwise successful export
+    String actionMessage = buildExportActionMessage("QRDA", username, accessToken);
+    String fileName = ExportFileNamesUtil.getExportFileName(requestDTO.getMeasure());
+    QrdaExportJob job =
+        qrdaExportJobService.submit(
+            id,
+            username,
+            fileName,
+            () -> {
+              byte[] qrdaPackage = exportService.getQRDA(requestDTO, accessToken);
+              log.info("QRDA export successful for measure [{}] by user [{}]", id, username);
+              actionLogService.logAction(
+                  id, Measure.class, ActionType.EXPORTED_TESTCASES, username, actionMessage);
+              return qrdaPackage;
+            });
 
-    log.info("QRDA export successful for measure [{}] by user [{}]", id, username);
-    actionLogService.logAction(
-        id,
-        Measure.class,
-        ActionType.EXPORTED_TESTCASES,
-        username,
-        buildExportActionMessage("QRDA", username, accessToken));
+    return ResponseEntity.accepted()
+        .location(URI.create("/measures/" + id + "/test-cases/qrda/" + job.getJobId()))
+        .body(toJobResponse(job));
+  }
+
+  /**
+   * Non-blocking poll for a QRDA export. Returns 202 with status PENDING while the export is still
+   * running, 200 with the zip once complete, or the mapped error if the export failed. The job is
+   * evicted from the cache once its outcome has been delivered.
+   */
+  @GetMapping(path = "/measures/{id}/test-cases/qrda/{jobId}")
+  public ResponseEntity<?> pollQRDA(
+      Principal principal, @PathVariable("id") String id, @PathVariable("jobId") String jobId) {
+    final String username = principal.getName().toLowerCase();
+
+    QrdaExportJob job =
+        qrdaExportJobService
+            .findJob(jobId, id, username)
+            .orElseThrow(() -> new ResourceNotFoundException("QRDA export job not found", jobId));
+
+    if (!job.getResult().isDone()) {
+      return ResponseEntity.ok().body(toJobResponse(job));
+    }
+
+    qrdaExportJobService.evict(jobId);
+    byte[] qrdaPackage;
+    try {
+      qrdaPackage = job.getResult().join(); // already done, does not block
+    } catch (CompletionException ex) {
+      log.error("Failed to export QRDA for measure [{}]", jobId, ex);
+      throw ex.getCause() instanceof RuntimeException cause ? cause : ex;
+    }
 
     return ResponseEntity.ok()
         .header(
             HttpHeaders.CONTENT_DISPOSITION,
-            "attachment;filename=\""
-                + ExportFileNamesUtil.getExportFileName(requestDTO.getMeasure())
-                + ".zip\"")
+            "attachment;filename=\"" + job.getFileName() + ".zip\"")
         .contentType(MediaType.APPLICATION_OCTET_STREAM)
         .body(qrdaPackage);
+  }
+
+  private QrdaExportJobResponse toJobResponse(QrdaExportJob job) {
+    return QrdaExportJobResponse.builder()
+        .jobId(job.getJobId())
+        .measureId(job.getMeasureId())
+        .status(job.getStatus())
+        .build();
   }
 
   @PutMapping(
