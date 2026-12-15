@@ -1072,8 +1072,11 @@ public class VersionServiceTest {
                                 source,
                                 target,
                                 !blockedTransitions.contains(source.name() + "->" + target.name())
-                                    && (target != ModelType.QDM_5_6
-                                        || source == ModelType.QDM_5_6))));
+                                    && ((source == ModelType.QDM_5_6)
+                                        == (target == ModelType.QDM_5_6))
+                                    && (source != ModelType.QI_CORE
+                                        || target == ModelType.QI_CORE_6_0_0
+                                        || target == ModelType.US_QUALITY_CORE_0_5_0))));
   }
 
   @ParameterizedTest(name = "{0} -> {1}: allowed={2}")
