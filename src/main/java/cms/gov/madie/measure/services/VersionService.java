@@ -490,7 +490,7 @@ public class VersionService {
     if (source == ModelType.US_QUALITY_CORE_0_5_0) {
       return target != ModelType.QI_CORE && target != ModelType.QI_CORE_6_0_0;
     }
-    if (source == ModelType.QI_CORE || source == ModelType.QI_CORE_6_0_0) {
+    if (source == ModelType.QI_CORE_6_0_0) {
       return target != ModelType.QI_CORE;
     }
     return true;
