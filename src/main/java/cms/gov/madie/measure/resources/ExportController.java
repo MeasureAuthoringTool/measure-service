@@ -8,6 +8,7 @@ import java.util.concurrent.CompletionException;
 
 import cms.gov.madie.measure.clients.UserServiceClient;
 import cms.gov.madie.measure.config.security.RoleConstants;
+import cms.gov.madie.measure.dto.JobStatus;
 import cms.gov.madie.measure.dto.excel.TestCaseExcelExportDTO;
 import cms.gov.madie.measure.dto.qrda.QrdaExportJob;
 import cms.gov.madie.measure.dto.qrda.QrdaExportJobResponse;
@@ -226,7 +227,7 @@ public class ExportController {
             .orElseThrow(() -> new ResourceNotFoundException("QRDA export job not found", jobId));
 
     QrdaExportJobResponse response = toJobResponse(job);
-    if (response.getStatus() == cms.gov.madie.measure.dto.JobStatus.PENDING) {
+    if (response.getStatus() == JobStatus.PENDING) {
       return ResponseEntity.ok().body(response);
     }
 
