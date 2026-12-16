@@ -491,7 +491,13 @@ class ExportControllerTest {
 
     assertEquals("Export failed", error.getMessage());
     verifyNoInteractions(actionLogService);
-    assertTrue(qrdaExportJobService.findJob(jobId, "test_id", "test.user").isEmpty());
+    // failed jobs are not evicted; the job remains cached so a retried poll surfaces the same
+    // error instead of a misleading "not found"
+    assertTrue(qrdaExportJobService.findJob(jobId, "test_id", "test.user").isPresent());
+    RuntimeException secondPollError =
+        assertThrows(
+            RuntimeException.class, () -> exportController.pollQRDA(principal, "test_id", jobId));
+    assertEquals("Export failed", secondPollError.getMessage());
   }
 
   @Test

@@ -212,7 +212,8 @@ public class ExportController {
   /**
    * Non-blocking poll for a QRDA export. Returns 200 with status PENDING while the export is still
    * running, 200 with the zip once complete, or the mapped error if the export failed. The job is
-   * evicted from the cache once its outcome has been delivered.
+   * evicted from the cache once the zip has been delivered successfully; a failed job is kept so a
+   * retried poll surfaces the same error instead of a "not found" response.
    */
   @GetMapping(path = "/measures/{id}/test-cases/qrda/{jobId}")
   public ResponseEntity<?> pollQRDA(
@@ -229,7 +230,6 @@ public class ExportController {
       return ResponseEntity.ok().body(response);
     }
 
-    qrdaExportJobService.evict(jobId);
     byte[] qrdaPackage;
     try {
       qrdaPackage = job.getResult().join(); // already done, does not block
@@ -237,6 +237,8 @@ public class ExportController {
       log.error("Failed to export QRDA for measure [{}], job [{}]", jobId, job.getJobId(), ex);
       throw ex.getCause() instanceof RuntimeException cause ? cause : ex;
     }
+
+    qrdaExportJobService.evict(jobId);
 
     return ResponseEntity.ok()
         .header(
