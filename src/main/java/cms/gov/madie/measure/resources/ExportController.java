@@ -224,8 +224,9 @@ public class ExportController {
             .findJob(jobId, id, username)
             .orElseThrow(() -> new ResourceNotFoundException("QRDA export job not found", jobId));
 
-    if (!job.getResult().isDone()) {
-      return ResponseEntity.ok().body(toJobResponse(job));
+    QrdaExportJobResponse response = toJobResponse(job);
+    if (response.getStatus() == cms.gov.madie.measure.dto.JobStatus.PENDING) {
+      return ResponseEntity.ok().body(response);
     }
 
     qrdaExportJobService.evict(jobId);
