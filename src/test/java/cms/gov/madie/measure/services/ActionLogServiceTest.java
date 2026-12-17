@@ -16,9 +16,14 @@ import org.mockito.Captor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.time.Instant;
 
+import static org.hamcrest.CoreMatchers.allOf;
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
@@ -67,6 +72,46 @@ class ActionLogServiceTest {
     assertThat(action.getAdditionalActionMessage(), is(nullValue()));
     assertThat(action.getPerformedAt(), is(greaterThanOrEqualTo(before)));
     assertThat(action.getPerformedAt(), is(lessThanOrEqualTo(after)));
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void reportsTestCaseActionWhenRepositoryDoesNotRecordIt(CapturedOutput output) {
+    // given
+    when(testCaseActionLogRepository.pushEvent(eq("measure"), eq("case"), any(Action.class)))
+        .thenReturn(false);
+
+    // when
+    boolean recorded =
+        actionLogService.logTestCaseAction("case", ActionType.UPDATED, "harp", "measure");
+
+    // then
+    assertThat(recorded, is(false));
+    assertThat(
+        output.getAll(),
+        allOf(containsString("UPDATED"), containsString("case"), containsString("measure")));
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void reportsTestCaseActionWhenRepositoryWriteFails(CapturedOutput output) {
+    // given
+    when(testCaseActionLogRepository.pushEvent(eq("measure"), eq("case"), any(Action.class)))
+        .thenThrow(new DataAccessResourceFailureException("MongoDB unavailable"));
+
+    // when
+    boolean recorded =
+        actionLogService.logTestCaseAction("case", ActionType.UPDATED, "harp", "measure");
+
+    // then
+    assertThat(recorded, is(false));
+    assertThat(
+        output.getAll(),
+        allOf(
+            containsString("UPDATED"),
+            containsString("case"),
+            containsString("measure"),
+            containsString("MongoDB unavailable")));
   }
 
   @Test

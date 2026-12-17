@@ -28,6 +28,9 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 import java.util.List;
 
+import static org.hamcrest.CoreMatchers.equalTo;
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
@@ -218,15 +221,17 @@ public class TestCaseControllerMvcTest {
   @ParameterizedTest
   @ValueSource(ints = {0, 16, 250, 251, 3999, 4000})
   public void updateTestCase(int descriptionLength) throws Exception {
+    // given
     String modifiedDescription = "a".repeat(descriptionLength);
     testCase.setDescription(modifiedDescription);
     testCase.setJson("{\"new\":\"json\"}");
-    when(testCaseService.updateTestCase(
-            any(TestCase.class), any(String.class), any(String.class), anyString(), anyString()))
+    when(testCaseService.saveTestCaseUpdate(
+            any(TestCase.class), anyString(), anyString(), anyString()))
         .thenReturn(testCase);
 
-    mockMvc
-        .perform(
+    // when
+    var result =
+        mockMvc.perform(
             MockMvcRequestBuilders.put("/measures/1234/test-cases/TESTID")
                 .content(
                     "{\"id\":\"TESTID\",\"name\":\"TestName\",\"title\":\"TestTitle\",\"series\":null,"
@@ -239,7 +244,10 @@ public class TestCaseControllerMvcTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("Authorization", "test-okta")
                 .with(user(TEST_USER_ID))
-                .with(csrf()))
+                .with(csrf()));
+
+    // then
+    result
         .andExpect(status().isOk())
         .andExpect(
             content()
@@ -262,16 +270,15 @@ public class TestCaseControllerMvcTest {
                         + "}",
                     JsonCompareMode.STRICT));
     verify(testCaseService, times(1))
-        .updateTestCase(
+        .saveTestCaseUpdate(
             testCaseCaptor.capture(),
             measureIdCaptor.capture(),
             usernameCaptor.capture(),
-            anyString(),
             anyString());
-    assertEquals("1234", measureIdCaptor.getValue());
-    assertEquals("TESTID", testCaseCaptor.getValue().getId());
-    assertEquals(modifiedDescription, testCaseCaptor.getValue().getDescription());
-    assertEquals(TEST_USER_ID, usernameCaptor.getValue());
+    assertThat(measureIdCaptor.getValue(), is(equalTo("1234")));
+    assertThat(testCaseCaptor.getValue().getId(), is(equalTo("TESTID")));
+    assertThat(testCaseCaptor.getValue().getDescription(), is(equalTo(modifiedDescription)));
+    assertThat(usernameCaptor.getValue(), is(equalTo(TEST_USER_ID)));
   }
 
   @Test

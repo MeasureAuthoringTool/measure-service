@@ -13,7 +13,6 @@ import org.bson.types.ObjectId;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -31,7 +30,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
-import static org.mockito.Mockito.times;
 
 @ExtendWith(MockitoExtension.class)
 public class TestCaseControllerTest {
@@ -124,26 +122,21 @@ public class TestCaseControllerTest {
 
   @Test
   void updateTestCase() {
+    // given
     Principal principal = mock(Principal.class);
-    when(principal.getName()).thenReturn("test.user2");
+    when(principal.getName()).thenReturn("Test.User2");
 
     doReturn(testCase)
         .when(testCaseService)
-        .updateTestCase(
-            any(TestCase.class), any(String.class), any(String.class), anyString(), anyString());
+        .saveTestCaseUpdate(any(TestCase.class), anyString(), anyString(), anyString());
 
+    // when
     ResponseEntity<TestCase> response =
         controller.updateTestCase(testCase, measure.getId(), testCase.getId(), "TOKEN", principal);
-    assertNotNull(response.getBody());
-    assertNotNull(response.getBody());
-    assertEquals("IPPPass", response.getBody().getName());
-    assertEquals("BloodPressure>124", response.getBody().getSeries());
 
-    ArgumentCaptor<String> usernameCaptor = ArgumentCaptor.forClass(String.class);
-    verify(testCaseService, times(1))
-        .updateTestCase(
-            any(TestCase.class), anyString(), usernameCaptor.capture(), anyString(), anyString());
-    assertEquals("test.user2", usernameCaptor.getValue());
+    // then
+    assertThat(response.getBody(), is(equalTo(testCase)));
+    verify(testCaseService).saveTestCaseUpdate(testCase, measure.getId(), "test.user2", "TOKEN");
   }
 
   @Test
@@ -231,28 +224,25 @@ public class TestCaseControllerTest {
 
   @Test
   void updateTestCaseWithSanitizedDescription() {
+    // given
     Principal principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test.user2");
 
     doReturn(testCase)
         .when(testCaseService)
-        .updateTestCase(
-            any(TestCase.class), any(String.class), any(String.class), anyString(), anyString());
+        .saveTestCaseUpdate(any(TestCase.class), anyString(), anyString(), anyString());
 
     testCase.setDescription("TESTCASEDESCRIPTION<script>alert('Wufff!')</script>");
 
+    // when
     ResponseEntity<TestCase> response =
         controller.updateTestCase(testCase, measure.getId(), testCase.getId(), "TOKEN", principal);
-    assertNotNull(response.getBody());
-    assertEquals("IPPPass", response.getBody().getName());
-    assertEquals("BloodPressure>124", response.getBody().getSeries());
-    assertEquals("TESTCASEDESCRIPTION", response.getBody().getDescription());
 
-    ArgumentCaptor<String> usernameCaptor = ArgumentCaptor.forClass(String.class);
-    verify(testCaseService, times(1))
-        .updateTestCase(
-            any(TestCase.class), anyString(), usernameCaptor.capture(), anyString(), anyString());
-    assertEquals("test.user2", usernameCaptor.getValue());
+    // then
+    assertThat(response.getBody().getName(), is(equalTo("IPPPass")));
+    assertThat(response.getBody().getSeries(), is(equalTo("BloodPressure>124")));
+    assertThat(response.getBody().getDescription(), is(equalTo("TESTCASEDESCRIPTION")));
+    verify(testCaseService).saveTestCaseUpdate(testCase, measure.getId(), "test.user2", "TOKEN");
   }
 
   @Test

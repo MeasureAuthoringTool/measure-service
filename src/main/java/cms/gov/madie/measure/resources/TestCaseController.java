@@ -93,12 +93,8 @@ public class TestCaseController {
     sanitizeTestCase(testCase);
 
     return ResponseEntity.ok(
-        testCaseService.updateTestCase(
-            testCase,
-            measureId,
-            principal.getName().toLowerCase(),
-            accessToken,
-            TestCaseServiceUtil.SAVE));
+        testCaseService.saveTestCaseUpdate(
+            testCase, measureId, principal.getName().toLowerCase(), accessToken));
   }
 
   @GetMapping(ControllerUtil.TEST_CASES + "/series")
