@@ -7,6 +7,7 @@ import cms.gov.madie.measure.utils.ActionLogCollectionType;
 import gov.cms.madie.models.common.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -125,7 +126,24 @@ public class ActionLogService {
             .performedAt(Instant.now())
             .additionalActionMessage(joinActionMessages(additionalActionMessage))
             .build();
-    return testCaseActionLogRepository.pushEvent(measureId, targetId, action);
+    try {
+      if (testCaseActionLogRepository.pushEvent(measureId, targetId, action)) {
+        return true;
+      }
+      log.error(
+          "Test case action [{}] for test case [{}] on measure [{}] was not recorded",
+          actionType,
+          targetId,
+          measureId);
+    } catch (DataAccessException e) {
+      log.error(
+          "Failed to record test case action [{}] for test case [{}] on measure [{}]",
+          actionType,
+          targetId,
+          measureId,
+          e);
+    }
+    return false;
   }
 
   /**
