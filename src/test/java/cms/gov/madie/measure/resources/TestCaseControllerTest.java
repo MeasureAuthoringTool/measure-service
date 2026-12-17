@@ -3,9 +3,11 @@ package cms.gov.madie.measure.resources;
 import cms.gov.madie.measure.exceptions.ResourceNotFoundException;
 import cms.gov.madie.measure.locks.TestCaseLock;
 import cms.gov.madie.measure.repositories.MeasureRepository;
+import cms.gov.madie.measure.services.ActionLogService;
 import cms.gov.madie.measure.services.AppConfigService;
 import cms.gov.madie.measure.services.MeasureService;
 import gov.cms.madie.models.measure.*;
+import gov.cms.madie.models.common.ActionType;
 import gov.cms.madie.models.common.Version;
 import cms.gov.madie.measure.services.TestCaseService;
 import cms.gov.madie.measure.services.QdmTestCaseShiftDatesService;
@@ -39,6 +41,7 @@ public class TestCaseControllerTest {
   @Mock private QdmTestCaseShiftDatesService qdmTestCaseShiftDatesService;
   @Mock private cms.gov.madie.measure.services.TestCaseLockService testCaseLockService;
   @Mock private AppConfigService appConfigService;
+  @Mock private ActionLogService actionLogService;
 
   @Mock
   private cms.gov.madie.measure.services.TestCaseLockEnrichmentService
@@ -351,6 +354,21 @@ public class TestCaseControllerTest {
     assertEquals(2, shiftedIds.size());
     assertEquals(testCase.getSeries() + " - " + testCase.getTitle(), shiftedIds.get(0));
     assertEquals(testCase2.getTitle(), shiftedIds.get(1));
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase.getId(),
+            ActionType.DATES_SHIFTED,
+            "test.user",
+            measure.getId(),
+            "Dates shifted 1 years");
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase2.getId(),
+            ActionType.DATES_SHIFTED,
+            "test.user",
+            measure.getId(),
+            "Dates shifted 1 years");
+    verifyNoMoreInteractions(actionLogService);
   }
 
   @Test
@@ -447,6 +465,14 @@ public class TestCaseControllerTest {
     List<String> failedIds = (List<String>) response.getBody().get("failed");
     assertEquals(1, failedIds.size());
     assertEquals(testCase.getSeries() + " - " + testCase.getTitle(), failedIds.get(0));
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase2.getId(),
+            ActionType.DATES_SHIFTED,
+            "test.user",
+            fhirMeasure.getId(),
+            "Dates shifted 1 years");
+    verifyNoMoreInteractions(actionLogService);
   }
 
   @Test
@@ -480,13 +506,14 @@ public class TestCaseControllerTest {
             .version(new Version(0, 0, 1))
             .createdBy("test.user")
             .build();
-    fhirMeasure.setTestCases(List.of(testCase));
+    TestCase testCase2 = testCase.toBuilder().id("TESTID2").build();
+    fhirMeasure.setTestCases(List.of(testCase, testCase2));
     doReturn(fhirMeasure).when(measureService).findMeasureById(fhirMeasure.getId());
 
     Principal principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test.user");
 
-    doReturn(testCase)
+    doReturn(testCase, testCase2)
         .when(testCaseService)
         .updateTestCase(any(), anyString(), anyString(), anyString(), anyString());
     doReturn(fhirMeasure.getTestCases())
@@ -499,11 +526,26 @@ public class TestCaseControllerTest {
 
     @SuppressWarnings("unchecked")
     List<String> shiftedIds = (List<String>) response.getBody().get("shifted");
-    assertEquals(1, shiftedIds.size());
+    assertEquals(2, shiftedIds.size());
 
     @SuppressWarnings("unchecked")
     List<String> failedIds = (List<String>) response.getBody().get("failed");
     assertTrue(failedIds.isEmpty());
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase.getId(),
+            ActionType.DATES_SHIFTED,
+            "test.user",
+            fhirMeasure.getId(),
+            "Dates shifted 1 years");
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase2.getId(),
+            ActionType.DATES_SHIFTED,
+            "test.user",
+            fhirMeasure.getId(),
+            "Dates shifted 1 years");
+    verifyNoMoreInteractions(actionLogService);
   }
 
   @Test
@@ -544,6 +586,14 @@ public class TestCaseControllerTest {
     List<String> failedIds = (List<String>) response.getBody().get("failed");
     assertEquals(1, failedIds.size());
     assertEquals("testCase - bad", failedIds.get(0));
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase.getId(),
+            ActionType.DATES_SHIFTED,
+            "test.user",
+            fhirMeasure.getId(),
+            "Dates shifted 1 years");
+    verifyNoMoreInteractions(actionLogService);
   }
 
   @Test
@@ -684,6 +734,14 @@ public class TestCaseControllerTest {
     assertEquals(testCase2.getSeries() + " - " + testCase2.getTitle(), failed.get(0));
     assertEquals(testCase3.getTitle(), failed.get(1));
     assertEquals(testCase4.getSeries() + " - " + testCase4.getTitle(), failed.get(2));
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase.getId(),
+            ActionType.DATES_SHIFTED,
+            "test.user",
+            measure.getId(),
+            "Dates shifted 1 years");
+    verifyNoMoreInteractions(actionLogService);
   }
 
   @Test
@@ -726,6 +784,14 @@ public class TestCaseControllerTest {
     assertEquals(testCase2.getSeries() + " - " + testCase2.getTitle(), failed.get(0));
     assertEquals(testCase3.getTitle(), failed.get(1));
     assertEquals(testCase4.getSeries() + " - " + testCase4.getTitle(), failed.get(2));
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase.getId(),
+            ActionType.DATES_SHIFTED,
+            "test.user",
+            measure.getId(),
+            "Dates shifted 1 years");
+    verifyNoMoreInteractions(actionLogService);
   }
 
   @Test
