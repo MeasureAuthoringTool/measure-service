@@ -93,6 +93,22 @@ public class MeasureServiceApplication {
     return taskExecutor;
   }
 
+  /*
+   * Dedicated executor for long-running QRDA exports so they don't starve other async work
+   */
+  @Bean
+  ThreadPoolTaskExecutor qrdaExportExecutor() {
+    ThreadPoolTaskExecutor taskExecutor = new ThreadPoolTaskExecutor();
+
+    taskExecutor.setThreadNamePrefix("qrda-export-");
+    taskExecutor.setCorePoolSize(corePoolSize);
+    taskExecutor.setMaxPoolSize(maxPoolSize);
+    taskExecutor.setQueueCapacity(queueCapacity);
+    taskExecutor.setAwaitTerminationSeconds(shutdownWaitSeconds);
+    taskExecutor.setWaitForTasksToCompleteOnShutdown(true);
+    return taskExecutor;
+  }
+
   @Bean
   public CacheManager cacheManager() {
     CaffeineCacheManager cacheManager =

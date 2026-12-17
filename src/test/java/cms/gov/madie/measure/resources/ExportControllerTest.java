@@ -5,8 +5,11 @@ import static cms.gov.madie.measure.constants.BundleTypeConstants.PUBLISH;
 
 import cms.gov.madie.measure.clients.UserServiceClient;
 import cms.gov.madie.measure.config.security.RoleConstants;
+import cms.gov.madie.measure.dto.JobStatus;
 import cms.gov.madie.measure.dto.PackageDto;
 import cms.gov.madie.measure.dto.excel.TestCaseExcelExportDTO;
+import cms.gov.madie.measure.dto.qrda.QrdaExportJob;
+import cms.gov.madie.measure.dto.qrda.QrdaExportJobResponse;
 import cms.gov.madie.measure.dto.qrda.QrdaRequestDTO;
 import cms.gov.madie.measure.exceptions.ResourceNotFoundException;
 import cms.gov.madie.measure.repositories.MeasureRepository;
@@ -15,14 +18,17 @@ import cms.gov.madie.measure.services.ExcelClient;
 import cms.gov.madie.measure.services.ExportService;
 import cms.gov.madie.measure.services.FhirServicesClient;
 import cms.gov.madie.measure.services.MeasureService;
+import cms.gov.madie.measure.services.QrdaExportJobService;
 import gov.cms.madie.models.common.ActionType;
 import gov.cms.madie.models.common.Version;
 import gov.cms.madie.models.measure.Measure;
 import gov.cms.madie.models.measure.TestCase;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -37,10 +43,12 @@ import java.util.List;
 import java.util.Optional;
 
 import static java.util.Arrays.asList;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyList;
@@ -61,7 +69,26 @@ class ExportControllerTest {
   @Mock private MeasureService measureService;
   @Mock private ActionLogService actionLogService;
   @Mock private UserServiceClient userServiceClient;
+
+  // when true, submitted QRDA tasks are never run so the job stays PENDING
+  private boolean deferQrdaExecution = false;
+
+  @Spy
+  private QrdaExportJobService qrdaExportJobService =
+      new QrdaExportJobService(
+          task -> {
+            if (!deferQrdaExecution) {
+              task.run();
+            }
+          },
+          5);
+
   @InjectMocks private ExportController exportController;
+
+  @AfterEach
+  void resetDeferredExecutionFlag() {
+    deferQrdaExecution = false;
+  }
 
   @Test
   void getZipThrowsNotFoundException() {
@@ -395,64 +422,121 @@ class ExportControllerTest {
   void testGetQRDAThrowsNotFoundException() {
     Principal principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test.user");
-    when(measureRepository.findById(anyString())).thenReturn(Optional.empty());
+    when(measureRepository.existsById(anyString())).thenReturn(false);
     assertThrows(
         ResourceNotFoundException.class,
-        () -> exportController.getQRDA(principal, "test_id", new QrdaRequestDTO(), "Bearer TOKEN"));
+        () -> exportController.getQRDA(principal, "test_id", new QrdaRequestDTO(), "******"));
+    assertTrue(qrdaExportJobService.findJob("any", "test_id", "test.user").isEmpty());
   }
 
   @Test
-  void testGetQRDASuccess() {
+  @SuppressWarnings("unchecked")
+  void testGetQRDASuccessThenPollReturnsZipAndEvictsJob() {
     Principal principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test.user");
-    final Measure measure =
-        Measure.builder()
-            .ecqmTitle("test_ecqm_title")
-            .version(new Version(0, 0, 0))
-            .model("QiCore 4.1.1")
-            .createdBy("test.user")
-            .build();
+    final Measure measure = qrdaMeasure();
+    byte[] zip = {1, 2, 3};
 
-    when(measureRepository.findById(anyString())).thenReturn(Optional.of(measure));
+    when(measureRepository.existsById(anyString())).thenReturn(true);
     when(exportService.getQRDA(eq(QrdaRequestDTO.builder().measure(measure).build()), anyString()))
-        .thenReturn(new byte[0]);
-    ResponseEntity<byte[]> output =
+        .thenReturn(zip);
+
+    ResponseEntity<QrdaExportJobResponse> started =
         exportController.getQRDA(
-            principal,
-            "test_id",
-            QrdaRequestDTO.builder().measure(measure).build(),
-            "Bearer TOKEN");
-    assertEquals(HttpStatus.OK, output.getStatusCode());
+            principal, "test_id", QrdaRequestDTO.builder().measure(measure).build(), "******");
+
+    assertEquals(HttpStatus.ACCEPTED, started.getStatusCode());
+    String jobId = started.getBody().getJobId();
+    assertNotNull(jobId);
+    assertEquals(
+        "/measures/test_id/test-cases/qrda/" + jobId,
+        started.getHeaders().getLocation().toString());
     verify(actionLogService, times(1))
         .logAction("test_id", Measure.class, ActionType.EXPORTED_TESTCASES, "test.user", "QRDA");
+
+    ResponseEntity<byte[]> result =
+        (ResponseEntity<byte[]>) exportController.pollQRDA(principal, "test_id", jobId);
+
+    assertEquals(HttpStatus.OK, result.getStatusCode());
+    assertArrayEquals(zip, result.getBody());
+    assertTrue(
+        result
+            .getHeaders()
+            .getFirst(HttpHeaders.CONTENT_DISPOSITION)
+            .startsWith("attachment;filename=\"test_ecqm_title-v"));
+    // result delivered -> entry removed from cache
+    assertTrue(qrdaExportJobService.findJob(jobId, "test_id", "test.user").isEmpty());
+    assertThrows(
+        ResourceNotFoundException.class,
+        () -> exportController.pollQRDA(principal, "test_id", jobId));
   }
 
   @Test
   void testGetQRDAThrowsException() {
     Principal principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test.user");
+    final Measure measure = qrdaMeasure();
 
-    final Measure measure =
-        Measure.builder()
-            .ecqmTitle("test_ecqm_title")
-            .version(new Version(0, 0, 0))
-            .model("QiCore 4.1.1")
-            .createdBy("test.user")
-            .build();
-
-    when(measureRepository.findById(anyString())).thenReturn(Optional.of(measure));
+    when(measureRepository.existsById(anyString())).thenReturn(true);
     when(exportService.getQRDA(eq(QrdaRequestDTO.builder().measure(measure).build()), anyString()))
         .thenThrow(new RuntimeException("Export failed"));
 
     QrdaRequestDTO requestDTO = QrdaRequestDTO.builder().measure(measure).build();
+    String jobId =
+        exportController.getQRDA(principal, "test_id", requestDTO, "******").getBody().getJobId();
 
-    RuntimeException thrown =
+    RuntimeException error =
         assertThrows(
-            RuntimeException.class,
-            () -> exportController.getQRDA(principal, "test_id", requestDTO, "Bearer TOKEN"));
+            RuntimeException.class, () -> exportController.pollQRDA(principal, "test_id", jobId));
 
-    assertEquals("Export failed", thrown.getMessage());
+    assertEquals("Export failed", error.getMessage());
     verifyNoInteractions(actionLogService);
+    // failed jobs are not evicted; the job remains cached so a retried poll surfaces the same
+    // error instead of a misleading "not found"
+    assertTrue(qrdaExportJobService.findJob(jobId, "test_id", "test.user").isPresent());
+    RuntimeException secondPollError =
+        assertThrows(
+            RuntimeException.class, () -> exportController.pollQRDA(principal, "test_id", jobId));
+    assertEquals("Export failed", secondPollError.getMessage());
+  }
+
+  @Test
+  void testPollQRDAReturnsPendingAndKeepsJob() {
+    Principal principal = mock(Principal.class);
+    when(principal.getName()).thenReturn("test.user");
+    deferQrdaExecution = true;
+    QrdaExportJob job = qrdaExportJobService.submit("test_id", "test.user", "file", () -> null);
+
+    ResponseEntity<?> polled = exportController.pollQRDA(principal, "test_id", job.getJobId());
+
+    assertEquals(HttpStatus.OK, polled.getStatusCode());
+    assertEquals(JobStatus.PENDING, ((QrdaExportJobResponse) polled.getBody()).getStatus());
+    assertTrue(qrdaExportJobService.findJob(job.getJobId(), "test_id", "test.user").isPresent());
+  }
+
+  @Test
+  void testPollQRDANotFoundForOtherUserOrMeasure() {
+    Principal principal = mock(Principal.class);
+    when(principal.getName()).thenReturn("other.user");
+    QrdaExportJob job =
+        qrdaExportJobService.submit("test_id", "test.user", "file", () -> new byte[0]);
+
+    assertThrows(
+        ResourceNotFoundException.class,
+        () -> exportController.pollQRDA(principal, "test_id", job.getJobId()));
+    when(principal.getName()).thenReturn("test.user");
+    assertThrows(
+        ResourceNotFoundException.class,
+        () -> exportController.pollQRDA(principal, "another_measure", job.getJobId()));
+  }
+
+  private Measure qrdaMeasure() {
+    return Measure.builder()
+        .ecqmTitle("test_ecqm_title")
+        .version(new Version(0, 0, 0))
+        .model("QI-Core v4.1.1")
+        .createdBy("test.user")
+        .build();
   }
 
   @Test
