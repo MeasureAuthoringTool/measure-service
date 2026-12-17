@@ -17,7 +17,13 @@ public class ModelCapabilityStatementService {
     if (repository.existsByModel(statement.getModel())) {
       throw duplicateModelException(statement.getModel());
     }
-    return repository.save(statement);
+
+    try {
+      return repository.save(statement);
+      // Guards against a race condition.
+    } catch (org.springframework.dao.DuplicateKeyException exception) {
+      throw duplicateModelException(statement.getModel());
+    }
   }
 
   public ModelCapabilityStatement update(String model, ModelCapabilityStatement statement) {
