@@ -3,12 +3,14 @@ package cms.gov.madie.measure.resources;
 import cms.gov.madie.measure.dto.CopyTestCaseResult;
 import cms.gov.madie.measure.exceptions.InvalidRequestException;
 import cms.gov.madie.measure.exceptions.ResourceNotFoundException;
+import cms.gov.madie.measure.services.ActionLogService;
 import cms.gov.madie.measure.services.AppConfigService;
 import cms.gov.madie.measure.services.MeasureService;
 import cms.gov.madie.measure.services.QdmTestCaseShiftDatesService;
 import cms.gov.madie.measure.services.TestCaseLockEnrichmentService;
 import cms.gov.madie.measure.services.TestCaseLockService;
 import cms.gov.madie.measure.utils.TestCaseServiceUtil;
+import gov.cms.madie.models.common.ActionType;
 import gov.cms.madie.models.common.ModelType;
 import cms.gov.madie.measure.services.TestCaseService;
 import cms.gov.madie.measure.utils.ControllerUtil;
@@ -39,6 +41,7 @@ public class TestCaseController {
   private final TestCaseLockEnrichmentService testCaseLockEnrichmentService;
   private final AppConfigService appConfigService;
   private final TestCaseLockService testCaseLockService;
+  private final ActionLogService actionLogService;
 
   @PostMapping(ControllerUtil.TEST_CASES)
   public ResponseEntity<TestCase> addTestCase(
@@ -176,6 +179,7 @@ public class TestCaseController {
     List<String> shiftedIds =
         qdmTestCaseShiftDatesService.shiftTestCaseDates(
             measure, unlockedIds, shifted, accessToken, principal);
+    logDateShiftActions(measureId, shiftedIds, shifted, principal.getName().toLowerCase());
     List<String> failedIds =
         testCaseIds.stream().filter(testCaseId -> !shiftedIds.contains(testCaseId)).toList();
 
@@ -280,6 +284,7 @@ public class TestCaseController {
     List<String> shiftedIds =
         qdmTestCaseShiftDatesService.shiftTestCaseDates(
             measure, unlockedIds, shifted, accessToken, principal);
+    logDateShiftActions(measureId, shiftedIds, shifted, principal.getName().toLowerCase());
     List<String> failedIds =
         testCaseIds.stream().filter(testCaseId -> !shiftedIds.contains(testCaseId)).toList();
 
@@ -352,6 +357,7 @@ public class TestCaseController {
             e);
       }
     }
+    logDateShiftActions(measure.getId(), savedTestCaseIds, shifted, username);
     List<String> shiftedTestCasesInfo =
         new ArrayList<>(
             shiftedTestCases.stream()
@@ -379,6 +385,18 @@ public class TestCaseController {
     log.info("shift dates qi-core shiftedTestCases: {}", shiftedTestCasesInfo.toString());
     log.info("shift dates qi-core failedTestCases: {}", failedTestCases.toString());
     return response;
+  }
+
+  private void logDateShiftActions(
+      String measureId, List<String> shiftedTestCaseIds, int shifted, String userId) {
+    shiftedTestCaseIds.forEach(
+        testCaseId ->
+            actionLogService.logTestCaseAction(
+                testCaseId,
+                ActionType.DATES_SHIFTED,
+                userId,
+                measureId,
+                "Dates shifted " + shifted + " years"));
   }
 
   /**
