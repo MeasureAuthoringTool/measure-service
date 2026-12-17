@@ -5,7 +5,11 @@ import cms.gov.madie.measure.dto.MeasureSearchCriteria;
 import cms.gov.madie.measure.services.MeasureReviewService;
 import gov.cms.madie.models.common.OwnershipType;
 import gov.cms.madie.models.measure.MeasureReview;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import java.security.Principal;
+import java.time.Instant;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +33,36 @@ import org.springframework.web.bind.annotation.RestController;
 public class MeasureReviewController {
 
   private final MeasureReviewService measureReviewService;
+
+  @GetMapping("/measures/{measureId}/review/ready-note/read")
+  public ResponseEntity<Boolean> isReviewNoteRead(
+      @PathVariable String measureId,
+      @RequestParam Instant markedForReviewAt,
+      Principal principal) {
+    return ResponseEntity.ok(
+        measureReviewService.isReviewNoteRead(
+            measureId, markedForReviewAt, principal.getName().toLowerCase(java.util.Locale.ROOT)));
+  }
+
+  @PostMapping("/measures/{measureId}/review/ready-note/read")
+  public ResponseEntity<Void> markReviewNoteRead(
+      @PathVariable String measureId,
+      @RequestParam Instant markedForReviewAt,
+      Principal principal) {
+    measureReviewService.markReviewNoteRead(
+        measureId, markedForReviewAt, principal.getName().toLowerCase(java.util.Locale.ROOT));
+    return ResponseEntity.noContent().build();
+  }
+
+  @PostMapping("/measures/{measureId}/review/comments/read")
+  public ResponseEntity<Void> markCommentsRead(
+      @PathVariable String measureId,
+      @Valid @RequestBody @NotEmpty List<@NotBlank String> commentIds,
+      Principal principal) {
+    measureReviewService.markCommentsRead(
+        measureId, commentIds, principal.getName().toLowerCase(java.util.Locale.ROOT));
+    return ResponseEntity.noContent().build();
+  }
 
   @PostMapping("/measures/{measureId}/review")
   public ResponseEntity<MeasureReview> createReview(
