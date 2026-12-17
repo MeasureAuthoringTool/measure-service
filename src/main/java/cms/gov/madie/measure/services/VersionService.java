@@ -68,6 +68,8 @@ public class VersionService {
   private static final String VERSION_TYPE_MAJOR = "MAJOR";
   private static final String VERSION_TYPE_MINOR = "MINOR";
   private static final String VERSION_TYPE_PATCH = "PATCH";
+  private static final String RETAINED_TEST_CASE_DRAFT_MESSAGE =
+      "Existing Test Case retained on draft of measure";
 
   public VersionValidationResult checkValidVersioning(
       String id, String versionType, String username, String accessToken) {
@@ -336,10 +338,23 @@ public class VersionService {
       }
     }
 
+    logDraftedTestCases(savedDraft, username);
     actionLogService.logAction(
         savedDraft.getId(), Measure.class, ActionType.DRAFTED, username, draftMessage);
 
     return savedDraft;
+  }
+
+  private void logDraftedTestCases(Measure draft, String username) {
+    Optional.ofNullable(draft.getTestCases()).orElse(List.of()).stream()
+        .forEach(
+            testCase ->
+                actionLogService.logTestCaseAction(
+                    testCase.getId(),
+                    ActionType.DRAFTED,
+                    username,
+                    draft.getId(),
+                    RETAINED_TEST_CASE_DRAFT_MESSAGE));
   }
 
   private void backfillTestCaseSetIds(Measure measure) {
