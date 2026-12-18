@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import cms.gov.madie.measure.exceptions.ResourceNotFoundException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Path;
@@ -101,6 +102,20 @@ class ErrorHandlingControllerAdviceTest {
     @SuppressWarnings("unchecked")
     Map<String, String> validationErrors = (Map<String, String>) response.get("validationErrors");
     assertEquals("duplicate model", validationErrors.get("model"));
+  }
+
+  @Test
+  void onResourceNotFoundExceptionReturnsTheUserFacingMessage() {
+    Map<String, Object> response =
+        advice.onResourceNotFoundException(
+            new ResourceNotFoundException(
+                "Model Capability Statement could not be resolved for model: unknown"),
+            request);
+
+    assertEquals(HttpStatus.NOT_FOUND.value(), response.get("status"));
+    assertEquals(
+        "Model Capability Statement could not be resolved for model: unknown",
+        response.get("message"));
   }
 
   @Test
