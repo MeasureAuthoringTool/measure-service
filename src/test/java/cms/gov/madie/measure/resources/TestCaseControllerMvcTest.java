@@ -51,6 +51,7 @@ public class TestCaseControllerMvcTest {
   @MockitoBean private AppConfigService appConfigService;
   @MockitoBean private TestCaseLockService testCaseLockService;
   @MockitoBean private MeasureRepository repository;
+  @MockitoBean private ActionLogService actionLogService;
   @Autowired private MockMvc mockMvc;
   @MockitoBean private MeasureService measureService;
 
