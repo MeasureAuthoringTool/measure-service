@@ -119,8 +119,11 @@ public class ErrorHandlingControllerAdvice {
   @ExceptionHandler(ResourceNotFoundException.class)
   @ResponseStatus(HttpStatus.NOT_FOUND)
   @ResponseBody
-  Map<String, Object> onResourceNotFoundException(WebRequest request) {
-    return getErrorAttributes(request, HttpStatus.NOT_FOUND);
+  Map<String, Object> onResourceNotFoundException(
+      ResourceNotFoundException exception, WebRequest request) {
+    Map<String, Object> errorAttributes = getErrorAttributes(request, HttpStatus.NOT_FOUND);
+    errorAttributes.put("message", exception.getMessage());
+    return errorAttributes;
   }
 
   @ExceptionHandler(InvalidIdException.class)
