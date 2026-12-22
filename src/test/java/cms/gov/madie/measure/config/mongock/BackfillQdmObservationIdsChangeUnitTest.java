@@ -160,7 +160,7 @@ class BackfillQdmObservationIdsChangeUnitTest {
   void mapsByGroupIdPreservesExistingIdsAndBacksUpBeforeWriting() {
     Document changes = executeAndGetChanges();
     String prefix = "testCases.0.groupPopulations.0.populationValues.";
-    assertNotNull(changes.get(prefix + "0._id"));
+    assertTrue(String.valueOf(changes.get(prefix + "0._id")).startsWith("denominatorObservation"));
     assertEquals("den", changes.get(prefix + "0.criteriaReference"));
     assertEquals("num", changes.get(prefix + "1.criteriaReference"));
     assertFalse(changes.containsKey(prefix + "1._id"));
@@ -171,8 +171,11 @@ class BackfillQdmObservationIdsChangeUnitTest {
         .verify(template)
         .insert(backup.capture(), eq(BackfillQdmObservationIdsChangeUnit.BACKUPS));
     order.verify(template).updateFirst(any(Query.class), any(Update.class), eq("measure"));
-    assertEquals(measure.get("testCases"), backup.getValue().get("before"));
-    assertNotEquals(backup.getValue().get("before"), backup.getValue().get("after"));
+    assertTrue(backup.getValue().containsKey("changes"));
+    assertFalse(backup.getValue().containsKey("before"));
+    assertFalse(backup.getValue().containsKey("after"));
+    List<Document> backupChanges = backup.getValue().getList("changes", Document.class);
+    assertEquals(3, backupChanges.size());
     Document value = testGroup.getList("populationValues", Document.class).get(0);
     assertFalse(value.containsKey("_id"));
     assertEquals(4, value.get("expected"));
@@ -202,6 +205,10 @@ class BackfillQdmObservationIdsChangeUnitTest {
     assertEquals(
         "mp", changes.get("testCases.0.groupPopulations.0.populationValues.0.criteriaReference"));
     assertNotNull(
+        changes.get(
+            "testCases.0.groupPopulations.0.stratificationValues.0.populationValues.0._id"));
+    assertEquals(
+        "keep",
         changes.get(
             "testCases.0.groupPopulations.0.stratificationValues.0.populationValues.0._id"));
     assertEquals(2, changes.size());
@@ -262,14 +269,17 @@ class BackfillQdmObservationIdsChangeUnitTest {
     Document backup =
         new Document("_id", measure.get("_id"))
             .append("groups", measure.get("groups"))
-            .append("before", List.of())
-            .append("after", List.of(new Document("updated", true)));
+            .append(
+                "changes",
+                List.of(
+                    new Document("path", "testCases.0.groupPopulations.0.populationValues.0._id")
+                        .append("beforePresent", false)
+                        .append("after", "new-id")));
     when(template.stream(
             any(Query.class), eq(Document.class), eq(BackfillQdmObservationIdsChangeUnit.BACKUPS)))
         .thenReturn(Stream.of(backup));
     when(template.updateFirst(any(Query.class), any(Update.class), eq("measure")))
         .thenReturn(UpdateResult.acknowledged(0, 0L, null));
-    when(template.exists(any(Query.class), eq("measure"))).thenReturn(false);
     assertThrows(IllegalStateException.class, () -> migration.rollback(template));
     verify(template, never()).remove(any(Query.class), anyString());
   }
@@ -279,8 +289,12 @@ class BackfillQdmObservationIdsChangeUnitTest {
     Document backup =
         new Document("_id", measure.get("_id"))
             .append("groups", measure.get("groups"))
-            .append("before", List.of(new Document("original", true)))
-            .append("after", List.of(new Document("updated", true)));
+            .append(
+                "changes",
+                List.of(
+                    new Document("path", "testCases.0.groupPopulations.0.populationValues.0._id")
+                        .append("beforePresent", false)
+                        .append("after", "new-id")));
     when(template.stream(
             any(Query.class), eq(Document.class), eq(BackfillQdmObservationIdsChangeUnit.BACKUPS)))
         .thenReturn(Stream.of(backup));
@@ -290,10 +304,18 @@ class BackfillQdmObservationIdsChangeUnitTest {
     ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
     ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
     verify(template).updateFirst(query.capture(), update.capture(), eq("measure"));
-    assertEquals(backup.get("after"), query.getValue().getQueryObject().get("testCases"));
     assertEquals(
-        backup.get("before"),
-        update.getValue().getUpdateObject().get("$set", Document.class).get("testCases"));
+        "new-id",
+        query
+            .getValue()
+            .getQueryObject()
+            .get("testCases.0.groupPopulations.0.populationValues.0._id"));
+    assertTrue(
+        update
+            .getValue()
+            .getUpdateObject()
+            .get("$unset", Document.class)
+            .containsKey("testCases.0.groupPopulations.0.populationValues.0._id"));
     verify(template).remove(any(Query.class), eq(BackfillQdmObservationIdsChangeUnit.BACKUPS));
   }
 
