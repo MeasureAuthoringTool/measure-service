@@ -34,13 +34,18 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static java.util.Arrays.asList;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -239,13 +244,16 @@ class ExportControllerTest {
             .ecqmTitle("test_ecqm_title")
             .version(new Version(0, 0, 0))
             .testCases(testCases)
-            .model("QiCore 4.1.1")
+            .model("QDM v5.6")
             .createdBy("test.user")
             .build();
     when(measureRepository.findById(anyString())).thenReturn(Optional.of(measure));
     when(fhirServicesClient.getTestCaseExports(
             any(Measure.class), anyString(), anyList(), anyString()))
-        .thenReturn(new ResponseEntity<byte[]>(HttpStatus.OK));
+        .thenReturn(
+            new ResponseEntity<>(
+                partialExportZip(List.of("example-test-case-id-1", "example-test-case-id-2")),
+                HttpStatus.OK));
     ResponseEntity<byte[]> output =
         exportController.getTestCaseExport(
             principal,
@@ -254,10 +262,24 @@ class ExportControllerTest {
             Optional.of("COLLECTION"),
             asList("example-test-case-id-1", "example-test-case-id-2"));
     assertEquals(HttpStatus.OK, output.getStatusCode());
+    verify(actionLogService)
+        .logTestCaseAction(
+            "example-test-case-id-1",
+            ActionType.EXPORTED,
+            "test.user",
+            "example-measure-id",
+            "Collection Bundle");
+    verify(actionLogService)
+        .logTestCaseAction(
+            "example-test-case-id-2",
+            ActionType.EXPORTED,
+            "test.user",
+            "example-measure-id",
+            "Collection Bundle");
   }
 
   @Test
-  void getTestCaseExportTransactionBundleLogsTransactionBundle() {
+  void getTestCaseExportTransactionBundleLogsTransactionBundle() throws IOException {
     Principal principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test.user");
     final Measure measure =
@@ -270,7 +292,10 @@ class ExportControllerTest {
     when(measureRepository.findById(anyString())).thenReturn(Optional.of(measure));
     when(fhirServicesClient.getTestCaseExports(
             any(Measure.class), anyString(), anyList(), eq("TRANSACTION")))
-        .thenReturn(new ResponseEntity<byte[]>(HttpStatus.OK));
+        .thenReturn(
+            new ResponseEntity<>(
+                partialExportZip(List.of("example-test-case-id-1", "example-test-case-id-2")),
+                HttpStatus.OK));
     ResponseEntity<byte[]> output =
         exportController.getTestCaseExport(
             principal,
@@ -285,6 +310,20 @@ class ExportControllerTest {
             Measure.class,
             ActionType.EXPORTED_TESTCASES,
             "test.user",
+            "Transaction Bundle");
+    verify(actionLogService)
+        .logTestCaseAction(
+            "example-test-case-id-1",
+            ActionType.EXPORTED,
+            "test.user",
+            "example-measure-id",
+            "Transaction Bundle");
+    verify(actionLogService)
+        .logTestCaseAction(
+            "example-test-case-id-2",
+            ActionType.EXPORTED,
+            "test.user",
+            "example-measure-id",
             "Transaction Bundle");
   }
 
@@ -302,7 +341,10 @@ class ExportControllerTest {
     when(measureRepository.findById(anyString())).thenReturn(Optional.of(measure));
     when(fhirServicesClient.getTestCaseExports(
             any(Measure.class), anyString(), anyList(), anyString()))
-        .thenReturn(new ResponseEntity<byte[]>(HttpStatus.OK));
+        .thenReturn(
+            new ResponseEntity<>(
+                partialExportZip(List.of("example-test-case-id-1", "example-test-case-id-2")),
+                HttpStatus.OK));
     when(userServiceClient.hasRole(eq("test.user"), eq(RoleConstants.MADiE_ADMIN), anyString()))
         .thenReturn(true);
     ResponseEntity<byte[]> output =
@@ -320,10 +362,24 @@ class ExportControllerTest {
             ActionType.EXPORTED_TESTCASES,
             "test.user",
             "Collection Bundle by MADiE Admin");
+    verify(actionLogService)
+        .logTestCaseAction(
+            "example-test-case-id-1",
+            ActionType.EXPORTED,
+            "test.user",
+            "example-measure-id",
+            "Collection Bundle");
+    verify(actionLogService)
+        .logTestCaseAction(
+            "example-test-case-id-2",
+            ActionType.EXPORTED,
+            "test.user",
+            "example-measure-id",
+            "Collection Bundle");
   }
 
   @Test
-  void getTestCaseExportAllPartialContent() {
+  void getTestCaseExportAllPartialContent() throws IOException {
     Principal principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test.user");
     final Measure measure =
@@ -336,7 +392,9 @@ class ExportControllerTest {
     when(measureRepository.findById(anyString())).thenReturn(Optional.of(measure));
     when(fhirServicesClient.getTestCaseExports(
             any(Measure.class), anyString(), anyList(), anyString()))
-        .thenReturn(new ResponseEntity<byte[]>(HttpStatus.PARTIAL_CONTENT));
+        .thenReturn(
+            new ResponseEntity<>(
+                partialExportZip(List.of("example-test-case-id-1")), HttpStatus.PARTIAL_CONTENT));
     ResponseEntity<byte[]> output =
         exportController.getTestCaseExport(
             principal,
@@ -345,6 +403,20 @@ class ExportControllerTest {
             Optional.of("COLLECTION"),
             asList("example-test-case-id-1", "example-test-case-id-2"));
     assertEquals(HttpStatus.PARTIAL_CONTENT, output.getStatusCode());
+    verify(actionLogService)
+        .logTestCaseAction(
+            "example-test-case-id-1",
+            ActionType.EXPORTED,
+            "test.user",
+            "example-measure-id",
+            "Collection Bundle");
+    verify(actionLogService, times(0))
+        .logTestCaseAction(
+            "example-test-case-id-2",
+            ActionType.EXPORTED,
+            "test.user",
+            "example-measure-id",
+            "Collection Bundle");
   }
 
   @Test
@@ -370,6 +442,8 @@ class ExportControllerTest {
             Optional.empty(),
             asList("example-test-case-id-1", "example-test-case-id-2"));
     assertEquals(HttpStatus.PARTIAL_CONTENT, output.getStatusCode());
+    verify(actionLogService, times(0))
+        .logTestCaseAction(any(), any(), any(), any(), any(String[].class));
   }
 
   @Test
@@ -400,6 +474,7 @@ class ExportControllerTest {
             asList("example-test-case-id-1", "example-test-case-id-2"));
 
     assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, output.getStatusCode());
+    verifyNoInteractions(actionLogService);
   }
 
   @Test
@@ -528,6 +603,20 @@ class ExportControllerTest {
     assertThrows(
         ResourceNotFoundException.class,
         () -> exportController.pollQRDA(principal, "another_measure", job.getJobId()));
+  }
+
+  private byte[] partialExportZip(List<String> testCaseIds) throws IOException {
+    String metadata =
+        testCaseIds.stream()
+            .map(id -> "{\"testCaseId\":\"" + id + "\"}")
+            .collect(Collectors.joining(",", "[", "]"));
+    ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
+    try (ZipOutputStream zipOutputStream = new ZipOutputStream(outputStream)) {
+      zipOutputStream.putNextEntry(new ZipEntry(".madie"));
+      zipOutputStream.write(metadata.getBytes(StandardCharsets.UTF_8));
+      zipOutputStream.closeEntry();
+    }
+    return outputStream.toByteArray();
   }
 
   private Measure qrdaMeasure() {
