@@ -341,7 +341,8 @@ public class BackfillQdmObservationIdsChangeUnit {
           if (id == null) {
             counts[2]++;
             log.warn(
-                "QDM observation backfill: ambiguous or unavailable parent observation ID on measure [{}], path [{}], type [{}]",
+                "QDM observation backfill: ambiguous or unavailable parent observation ID"
+                    + " on measure [{}], path [{}], type [{}]",
                 measure.get("_id"),
                 valuePath,
                 value.get("name"));
