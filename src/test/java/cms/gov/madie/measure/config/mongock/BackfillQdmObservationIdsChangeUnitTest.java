@@ -220,6 +220,105 @@ class BackfillQdmObservationIdsChangeUnitTest {
   }
 
   @Test
+  void generatesCvParentIdAndReusesItForStratum() {
+    measure.put("scoring", "Continuous Variable");
+    group.put("scoring", "Continuous Variable");
+    group.put(
+        "populations", List.of(new Document("_id", "mp").append("name", "MEASURE_POPULATION")));
+    group.put("measureObservations", List.of(new Document("criteriaReference", "mp")));
+    testGroup.put(
+        "populationValues", List.of(new Document("name", "MEASURE_POPULATION_OBSERVATION")));
+    testGroup.put(
+        "stratificationValues",
+        List.of(
+            new Document(
+                "populationValues",
+                List.of(new Document("name", "MEASURE_POPULATION_OBSERVATION")))));
+
+    Document changes = executeAndGetChanges();
+    String parent = "testCases.0.groupPopulations.0.populationValues.0";
+    String stratum = "testCases.0.groupPopulations.0.stratificationValues.0.populationValues.0";
+    assertTrue(((String) changes.get(parent + "._id")).startsWith("measurePopulationObservation"));
+    assertEquals(changes.get(parent + "._id"), changes.get(stratum + "._id"));
+    assertEquals("mp", changes.get(stratum + ".criteriaReference"));
+  }
+
+  @Test
+  void leavesStratumUnchangedWhenParentObservationIsAmbiguous() {
+    testGroup.put(
+        "populationValues",
+        List.of(
+            new Document("_id", "one")
+                .append("name", "DENOMINATOR_OBSERVATION")
+                .append("criteriaReference", "den"),
+            new Document("_id", "two")
+                .append("name", "DENOMINATOR_OBSERVATION")
+                .append("criteriaReference", "den")));
+    testGroup.put(
+        "stratificationValues",
+        List.of(
+            new Document(
+                "populationValues", List.of(new Document("name", "DENOMINATOR_OBSERVATION")))));
+    when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
+        .thenAnswer(invocation -> Stream.of(measure));
+
+    migration.execute(template, environment);
+
+    verify(template, never()).insert(any(Document.class), anyString());
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
+  }
+
+  @Test
+  void skipsMappingsWithMismatchedScoringOrDuplicateGroups() {
+    group.put("scoring", "Continuous Variable");
+    when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
+        .thenAnswer(invocation -> Stream.of(measure));
+    migration.execute(template, environment);
+    group.remove("scoring");
+    measure.put("groups", List.of(group, new Document(group)));
+    migration.execute(template, environment);
+    verify(template, never()).insert(any(Document.class), anyString());
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
+  }
+
+  @Test
+  void reportsAndSkipsMissingOrUnrecognizedEmbeddedValues() throws IOException {
+    Document emptyMeasure = new Document("_id", new ObjectId());
+    measure.put(
+        "testCases",
+        List.of(
+            "invalid",
+            new Document("groupPopulations", List.of("invalid", new Document())),
+            new Document(
+                "groupPopulations",
+                List.of(
+                    new Document("groupId", group.get("_id"))
+                        .append(
+                            "populationValues", List.of("invalid", new Document("name", "other")))
+                        .append("stratificationValues", List.of(new Document()))))));
+    when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
+        .thenAnswer(invocation -> Stream.of(emptyMeasure, measure));
+
+    migration.execute(template, environment);
+
+    String before =
+        Files.readString(reports.resolve(BackfillQdmObservationIdsChangeUnit.BEFORE_REPORT));
+    assertTrue(before.contains("\"scannedMeasures\",\"2\""));
+    assertTrue(before.contains("\"affectedObservations\",\"0\""));
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
+  }
+
+  @Test
+  void rejectsInvalidStratificationArrayWithoutWriting() {
+    testGroup.put("stratificationValues", List.of("invalid"));
+    when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
+        .thenAnswer(invocation -> Stream.of(measure));
+    assertThrows(IllegalStateException.class, () -> migration.execute(template, environment));
+    verify(template, never()).insert(any(Document.class), anyString());
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
+  }
+
+  @Test
   void skipsAmbiguousMappingsAndAlreadyCompleteObservations() {
     group.put(
         "measureObservations",
@@ -317,6 +416,50 @@ class BackfillQdmObservationIdsChangeUnitTest {
             .get("$unset", Document.class)
             .containsKey("testCases.0.groupPopulations.0.populationValues.0._id"));
     verify(template).remove(any(Query.class), eq(BackfillQdmObservationIdsChangeUnit.BACKUPS));
+  }
+
+  @Test
+  void rollbackRestoresAFieldPreviouslyPresentWithNullValue() {
+    String path = "testCases.0.groupPopulations.0.populationValues.0._id";
+    Document backup =
+        new Document("_id", measure.get("_id"))
+            .append("groups", measure.get("groups"))
+            .append(
+                "changes",
+                List.of(
+                    new Document("path", path)
+                        .append("beforePresent", true)
+                        .append("before", null)
+                        .append("after", "new-id")));
+    when(template.stream(
+            any(Query.class), eq(Document.class), eq(BackfillQdmObservationIdsChangeUnit.BACKUPS)))
+        .thenReturn(Stream.of(backup));
+    when(template.updateFirst(any(Query.class), any(Update.class), eq("measure")))
+        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
+
+    migration.rollback(template);
+
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(template).updateFirst(any(Query.class), update.capture(), eq("measure"));
+    Document restored = update.getValue().getUpdateObject().get("$set", Document.class);
+    assertTrue(restored.containsKey(path));
+    assertNull(restored.get(path));
+    verify(template).remove(any(Query.class), eq(BackfillQdmObservationIdsChangeUnit.BACKUPS));
+  }
+
+  @Test
+  void rollbackRejectsMissingOrInvalidChangesAndRetainsBackups() {
+    Document missingChanges = new Document("_id", measure.get("_id"));
+    Document invalidChanges =
+        new Document("_id", measure.get("_id"))
+            .append("changes", List.of(new Document("path", "invalid")));
+    when(template.stream(
+            any(Query.class), eq(Document.class), eq(BackfillQdmObservationIdsChangeUnit.BACKUPS)))
+        .thenReturn(Stream.of(missingChanges), Stream.of(invalidChanges));
+    assertThrows(IllegalStateException.class, () -> migration.rollback(template));
+    assertThrows(IllegalStateException.class, () -> migration.rollback(template));
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
+    verify(template, never()).remove(any(Query.class), anyString());
   }
 
   @Test
