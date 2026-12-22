@@ -447,6 +447,64 @@ class ExportControllerTest {
   }
 
   @Test
+  void getTestCaseExportPartialContentWithInvalidMetadataDoesNotLogTestCaseHistory()
+      throws IOException {
+    Principal principal = mock(Principal.class);
+    when(principal.getName()).thenReturn("test.user");
+    Measure measure =
+        Measure.builder()
+            .ecqmTitle("test_ecqm_title")
+            .version(new Version(0, 0, 0))
+            .model("QiCore 4.1.1")
+            .createdBy("test.user")
+            .build();
+    when(measureRepository.findById(anyString())).thenReturn(Optional.of(measure));
+    when(fhirServicesClient.getTestCaseExports(
+            any(Measure.class), anyString(), anyList(), anyString()))
+        .thenReturn(
+            new ResponseEntity<>(
+                zipWithEntry(".madie", "{invalid-json"), HttpStatus.PARTIAL_CONTENT));
+
+    exportController.getTestCaseExport(
+        principal,
+        "access-token",
+        "example-measure-id",
+        Optional.of("COLLECTION"),
+        List.of("example-test-case-id-1"));
+
+    verify(actionLogService, times(0))
+        .logTestCaseAction(any(), any(), any(), any(), any(String[].class));
+  }
+
+  @Test
+  void getTestCaseExportPartialContentWithoutMadieMetadataDoesNotLogTestCaseHistory()
+      throws IOException {
+    Principal principal = mock(Principal.class);
+    when(principal.getName()).thenReturn("test.user");
+    Measure measure =
+        Measure.builder()
+            .ecqmTitle("test_ecqm_title")
+            .version(new Version(0, 0, 0))
+            .model("QiCore 4.1.1")
+            .createdBy("test.user")
+            .build();
+    when(measureRepository.findById(anyString())).thenReturn(Optional.of(measure));
+    when(fhirServicesClient.getTestCaseExports(
+            any(Measure.class), anyString(), anyList(), anyString()))
+        .thenReturn(new ResponseEntity<>(zipWithoutMetadata(), HttpStatus.PARTIAL_CONTENT));
+
+    exportController.getTestCaseExport(
+        principal,
+        "access-token",
+        "example-measure-id",
+        Optional.of("COLLECTION"),
+        List.of("example-test-case-id-1"));
+
+    verify(actionLogService, times(0))
+        .logTestCaseAction(any(), any(), any(), any(), any(String[].class));
+  }
+
+  @Test
   void getTestCaseExportErrorResponse() {
     Principal principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test.user");
@@ -610,10 +668,18 @@ class ExportControllerTest {
         testCaseIds.stream()
             .map(id -> "{\"testCaseId\":\"" + id + "\"}")
             .collect(Collectors.joining(",", "[", "]"));
+    return zipWithEntry(".madie", metadata);
+  }
+
+  private byte[] zipWithoutMetadata() throws IOException {
+    return zipWithEntry("README.txt", "partial export");
+  }
+
+  private byte[] zipWithEntry(String name, String content) throws IOException {
     ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
     try (ZipOutputStream zipOutputStream = new ZipOutputStream(outputStream)) {
-      zipOutputStream.putNextEntry(new ZipEntry(".madie"));
-      zipOutputStream.write(metadata.getBytes(StandardCharsets.UTF_8));
+      zipOutputStream.putNextEntry(new ZipEntry(name));
+      zipOutputStream.write(content.getBytes(StandardCharsets.UTF_8));
       zipOutputStream.closeEntry();
     }
     return outputStream.toByteArray();
