@@ -210,8 +210,7 @@ public class BackfillQdmObservationIdsChangeUnit {
     }
     Document expected = copy(measure);
     List<?> expectedCases = (List<?>) expected.get("testCases");
-    Update update = new Update();
-    List<Document> changes = new ArrayList<>();
+    BackfillUpdate backfill = new BackfillUpdate(measure, counts);
     for (int t = 0; t < testCases.size(); t++) {
       if (!(testCases.get(t) instanceof Document testCase)
           || !(testCase.get("groupPopulations") instanceof List<?> testGroups)) {
@@ -223,40 +222,18 @@ public class BackfillQdmObservationIdsChangeUnit {
         if (!(testGroups.get(g) instanceof Document testGroup)) {
           continue;
         }
-        Object groupId = testGroup.get("groupId");
-        List<Document> matched =
-            documents(measure.get("groups")).stream()
-                .filter(group -> sameId(group.get("_id"), groupId))
-                .toList();
-        Document group = matched.size() == 1 ? matched.get(0) : null;
         Document expectedGroup = (Document) expectedGroups.get(g);
         String prefix = "testCases." + t + ".groupPopulations." + g;
-        addFields(
-            measure, group, testGroup, expectedGroup, null, null, prefix, update, changes, counts);
-        List<Document> strata = documents(testGroup.get("stratificationValues"));
-        List<Document> expectedStrata = documents(expectedGroup.get("stratificationValues"));
-        for (int s = 0; s < strata.size(); s++) {
-          addFields(
-              measure,
-              group,
-              strata.get(s),
-              expectedStrata.get(s),
-              testGroup,
-              expectedGroup,
-              prefix + ".stratificationValues." + s,
-              update,
-              changes,
-              counts);
-        }
+        backfill.addGroup(testGroup, expectedGroup, prefix);
       }
     }
-    if (update.getUpdateObject().isEmpty()) {
+    if (backfill.update.getUpdateObject().isEmpty()) {
       return false;
     }
     Document backup =
         new Document("_id", measure.get("_id"))
             .append("groups", measure.get("groups"))
-            .append("changes", changes);
+            .append("changes", backfill.changes);
     template.insert(backup, BACKUPS);
     Query guard =
         Query.query(
@@ -270,7 +247,7 @@ public class BackfillQdmObservationIdsChangeUnit {
                 .is(measure.get("groups"))
                 .and("testCases")
                 .is(testCases));
-    UpdateResult result = template.updateFirst(guard, update, collection);
+    UpdateResult result = template.updateFirst(guard, backfill.update, collection);
     if (result.getModifiedCount() != 1) {
       throw new IllegalStateException(
           "QDM observation backfill detected a concurrent change to measure " + measure.get("_id"));
@@ -278,84 +255,83 @@ public class BackfillQdmObservationIdsChangeUnit {
     return true;
   }
 
-  private void addFields(
-      Document measure,
-      Document group,
-      Document source,
-      Document expected,
-      Document sourceGroup,
-      Document expectedGroup,
-      String prefix,
-      Update update,
-      List<Document> changes,
-      int[] counts) {
-    if (!(source.get("populationValues") instanceof List<?> values)) {
-      return;
+  private record ObservationSource(
+      Document source, Document expected, Document parent, Document expectedParent, String path) {}
+
+  private static class BackfillUpdate {
+    private final Document measure;
+    private final int[] counts;
+    private final Update update = new Update();
+    private final List<Document> changes = new ArrayList<>();
+
+    private BackfillUpdate(Document measure, int[] counts) {
+      this.measure = measure;
+      this.counts = counts;
     }
-    List<?> expectedValues = (List<?>) expected.get("populationValues");
-    for (int i = 0; i < values.size(); i++) {
-      if (!(values.get(i) instanceof Document value)) {
-        continue;
+
+    private void addGroup(Document testGroup, Document expectedGroup, String prefix) {
+      Object groupId = testGroup.get("groupId");
+      List<Document> matched =
+          documents(measure.get("groups")).stream()
+              .filter(group -> sameId(group.get("_id"), groupId))
+              .toList();
+      Document group = matched.size() == 1 ? matched.get(0) : null;
+      addFields(group, new ObservationSource(testGroup, expectedGroup, null, null, prefix));
+      List<Document> strata = documents(testGroup.get("stratificationValues"));
+      List<Document> expectedStrata = documents(expectedGroup.get("stratificationValues"));
+      for (int s = 0; s < strata.size(); s++) {
+        addFields(
+            group,
+            new ObservationSource(
+                strata.get(s),
+                expectedStrata.get(s),
+                testGroup,
+                expectedGroup,
+                prefix + ".stratificationValues." + s));
       }
+    }
+
+    private void addFields(Document group, ObservationSource source) {
+      if (!(source.source().get("populationValues") instanceof List<?> values)) {
+        return;
+      }
+      List<?> expectedValues = (List<?>) source.expected().get("populationValues");
+      for (int i = 0; i < values.size(); i++) {
+        if (values.get(i) instanceof Document value) {
+          addObservation(group, source, value, (Document) expectedValues.get(i), i);
+        }
+      }
+    }
+
+    private void addObservation(
+        Document group, ObservationSource source, Document value, Document target, int index) {
       String population = observationPopulation(value.get("name"));
       if (population == null
           || (!missing(value.get("_id")) && !missing(value.get("criteriaReference")))) {
-        continue;
+        return;
       }
-      List<Document> populations =
-          group == null
-              ? List.of()
-              : documents(group.get("populations")).stream()
-                  .filter(p -> population.equals(normalize(p.get("name"))))
-                  .toList();
-      Object reference = populations.size() == 1 ? populations.get(0).get("_id") : null;
-      long observations =
-          group == null
-              ? 0
-              : documents(group.get("measureObservations")).stream()
-                  .filter(o -> sameId(o.get("criteriaReference"), reference))
-                  .count();
-      boolean cv = MeasureScoring.CONTINUOUS_VARIABLE.toString().equals(measure.get("scoring"));
-      if (missing(reference)
-          || observations != 1
-          || cv != population.equals("measurepopulation")
-          || (group != null
-              && !missing(group.get("scoring"))
-              && !measure.get("scoring").equals(group.get("scoring")))
-          || (!missing(value.get("criteriaReference"))
-              && !sameId(value.get("criteriaReference"), reference))) {
+      String valuePath = source.path() + ".populationValues." + index;
+      Object reference = findReference(group, population);
+      if (!validMapping(group, population, value, reference)) {
         counts[2]++;
         log.warn(
             "QDM observation backfill: unresolved mapping on measure [{}], path [{}], type [{}]",
             measure.get("_id"),
-            prefix + ".populationValues." + i,
+            valuePath,
             value.get("name"));
-        continue;
+        return;
       }
-      Document target = (Document) expectedValues.get(i);
-      String valuePath = prefix + ".populationValues." + i;
       if (missing(value.get("_id"))) {
-        String id = null;
-        if (sourceGroup != null && expectedGroup != null) {
-          id = matchingObservationId(sourceGroup, expectedGroup, population);
-          if (id == null) {
-            counts[2]++;
-            log.warn(
-                "QDM observation backfill: ambiguous or unavailable parent observation ID"
-                    + " on measure [{}], path [{}], type [{}]",
-                measure.get("_id"),
-                valuePath,
-                value.get("name"));
-            continue;
-          }
-        } else {
-          do {
-            String prefixId =
-                population.equals("measurepopulation")
-                    ? "measurePopulationObservation"
-                    : population + "Observation";
-            id = prefixId + UUID.randomUUID();
-          } while (containsId(expectedValues, id));
+        String id = observationId(source, population);
+        if (id == null) {
+          counts[2]++;
+          log.warn(
+              "QDM observation backfill: ambiguous or unavailable parent observation ID"
+                  + " on measure [{}], path [{}], type [{}]",
+              measure.get("_id"),
+              valuePath,
+              value.get("name"));
+          return;
         }
         update.set(valuePath + "._id", id);
         target.put("_id", id);
@@ -367,6 +343,51 @@ public class BackfillQdmObservationIdsChangeUnit {
         target.put("criteriaReference", id);
         recordChange(changes, valuePath + ".criteriaReference", value, "criteriaReference", id);
       }
+    }
+
+    private Object findReference(Document group, String population) {
+      List<Document> populations =
+          group == null
+              ? List.of()
+              : documents(group.get("populations")).stream()
+                  .filter(p -> population.equals(normalize(p.get("name"))))
+                  .toList();
+      return populations.size() == 1 ? populations.get(0).get("_id") : null;
+    }
+
+    private boolean validMapping(
+        Document group, String population, Document value, Object reference) {
+      long observations =
+          group == null
+              ? 0
+              : documents(group.get("measureObservations")).stream()
+                  .filter(o -> sameId(o.get("criteriaReference"), reference))
+                  .count();
+      boolean cv = MeasureScoring.CONTINUOUS_VARIABLE.toString().equals(measure.get("scoring"));
+      return !missing(reference)
+          && observations == 1
+          && cv == population.equals("measurepopulation")
+          && (group == null
+              || missing(group.get("scoring"))
+              || measure.get("scoring").equals(group.get("scoring")))
+          && (missing(value.get("criteriaReference"))
+              || sameId(value.get("criteriaReference"), reference));
+    }
+
+    private String observationId(ObservationSource source, String population) {
+      if (source.parent() != null && source.expectedParent() != null) {
+        return matchingObservationId(source.parent(), source.expectedParent(), population);
+      }
+      List<?> expectedValues = (List<?>) source.expected().get("populationValues");
+      String id;
+      do {
+        String prefixId =
+            population.equals("measurepopulation")
+                ? "measurePopulationObservation"
+                : population + "Observation";
+        id = prefixId + UUID.randomUUID();
+      } while (containsId(expectedValues, id));
+      return id;
     }
   }
 
