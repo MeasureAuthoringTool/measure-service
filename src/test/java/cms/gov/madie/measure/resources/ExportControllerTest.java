@@ -459,11 +459,10 @@ class ExportControllerTest {
             .createdBy("test.user")
             .build();
     when(measureRepository.findById(anyString())).thenReturn(Optional.of(measure));
+    byte[] exportBytes = partialExportZipWithContent("{}");
     when(fhirServicesClient.getTestCaseExports(
             any(Measure.class), anyString(), anyList(), anyString()))
-        .thenReturn(
-            new ResponseEntity<>(
-                zipWithEntry(".madie", "{invalid-json"), HttpStatus.PARTIAL_CONTENT));
+        .thenReturn(new ResponseEntity<>(exportBytes, HttpStatus.PARTIAL_CONTENT));
 
     exportController.getTestCaseExport(
         principal,
@@ -668,7 +667,11 @@ class ExportControllerTest {
         testCaseIds.stream()
             .map(id -> "{\"testCaseId\":\"" + id + "\"}")
             .collect(Collectors.joining(",", "[", "]"));
-    return zipWithEntry(".madie", metadata);
+    return partialExportZipWithContent(metadata);
+  }
+
+  private byte[] partialExportZipWithContent(String content) throws IOException {
+    return zipWithEntry(".madie", content);
   }
 
   private byte[] zipWithoutMetadata() throws IOException {
