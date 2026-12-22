@@ -211,6 +211,7 @@ public class BackfillQdmObservationIdsChangeUnit {
     Document expected = copy(measure);
     List<?> expectedCases = (List<?>) expected.get("testCases");
     Update update = new Update();
+    List<Document> changes = new ArrayList<>();
     for (int t = 0; t < testCases.size(); t++) {
       if (!(testCases.get(t) instanceof Document testCase)
           || !(testCase.get("groupPopulations") instanceof List<?> testGroups)) {
@@ -230,7 +231,8 @@ public class BackfillQdmObservationIdsChangeUnit {
         Document group = matched.size() == 1 ? matched.get(0) : null;
         Document expectedGroup = (Document) expectedGroups.get(g);
         String prefix = "testCases." + t + ".groupPopulations." + g;
-        addFields(measure, group, testGroup, expectedGroup, prefix, update, counts);
+        addFields(
+            measure, group, testGroup, expectedGroup, null, null, prefix, update, changes, counts);
         List<Document> strata = documents(testGroup.get("stratificationValues"));
         List<Document> expectedStrata = documents(expectedGroup.get("stratificationValues"));
         for (int s = 0; s < strata.size(); s++) {
@@ -239,8 +241,11 @@ public class BackfillQdmObservationIdsChangeUnit {
               group,
               strata.get(s),
               expectedStrata.get(s),
+              testGroup,
+              expectedGroup,
               prefix + ".stratificationValues." + s,
               update,
+              changes,
               counts);
         }
       }
@@ -251,8 +256,7 @@ public class BackfillQdmObservationIdsChangeUnit {
     Document backup =
         new Document("_id", measure.get("_id"))
             .append("groups", measure.get("groups"))
-            .append("before", testCases)
-            .append("after", expectedCases);
+            .append("changes", changes);
     template.insert(backup, BACKUPS);
     Query guard =
         Query.query(
@@ -279,8 +283,11 @@ public class BackfillQdmObservationIdsChangeUnit {
       Document group,
       Document source,
       Document expected,
+      Document sourceGroup,
+      Document expectedGroup,
       String prefix,
       Update update,
+      List<Document> changes,
       int[] counts) {
     if (!(source.get("populationValues") instanceof List<?> values)) {
       return;
@@ -328,19 +335,73 @@ public class BackfillQdmObservationIdsChangeUnit {
       Document target = (Document) expectedValues.get(i);
       String valuePath = prefix + ".populationValues." + i;
       if (missing(value.get("_id"))) {
-        String id;
-        do {
-          id = UUID.randomUUID().toString();
-        } while (containsId(expectedValues, id));
+        String id = null;
+        if (sourceGroup != null && expectedGroup != null) {
+          id = matchingObservationId(sourceGroup, expectedGroup, population);
+          if (id == null) {
+            counts[2]++;
+            log.warn(
+                "QDM observation backfill: ambiguous or unavailable parent observation ID on measure [{}], path [{}], type [{}]",
+                measure.get("_id"),
+                valuePath,
+                value.get("name"));
+            continue;
+          }
+        } else {
+          do {
+            String prefixId =
+                population.equals("measurepopulation")
+                    ? "measurePopulationObservation"
+                    : population + "Observation";
+            id = prefixId + UUID.randomUUID();
+          } while (containsId(expectedValues, id));
+        }
         update.set(valuePath + "._id", id);
         target.put("_id", id);
+        recordChange(changes, valuePath + "._id", value, "_id", id);
       }
       if (missing(value.get("criteriaReference"))) {
         String id = idString(reference);
         update.set(valuePath + ".criteriaReference", id);
         target.put("criteriaReference", id);
+        recordChange(changes, valuePath + ".criteriaReference", value, "criteriaReference", id);
       }
     }
+  }
+
+  private static String matchingObservationId(
+      Document sourceGroup, Document expectedGroup, String population) {
+    if (!(sourceGroup.get("populationValues") instanceof List<?> sourceValues)
+        || !(expectedGroup.get("populationValues") instanceof List<?> expectedValues)) {
+      return null;
+    }
+    int matchIndex = -1;
+    int matches = 0;
+    for (int i = 0; i < sourceValues.size(); i++) {
+      if (sourceValues.get(i) instanceof Document sourceValue
+          && population.equals(observationPopulation(sourceValue.get("name")))) {
+        matchIndex = i;
+        matches++;
+      }
+    }
+    if (matches != 1
+        || matchIndex < 0
+        || matchIndex >= expectedValues.size()
+        || !(expectedValues.get(matchIndex) instanceof Document expectedValue)
+        || missing(expectedValue.get("_id"))) {
+      return null;
+    }
+    return idString(expectedValue.get("_id"));
+  }
+
+  private static void recordChange(
+      List<Document> changes, String path, Document original, String field, Object after) {
+    Document change =
+        new Document("path", path)
+            .append("beforePresent", original.containsKey(field))
+            .append("before", original.get(field))
+            .append("after", after);
+    changes.add(change);
   }
 
   private static boolean containsId(List<?> values, String id) {
@@ -404,25 +465,31 @@ public class BackfillQdmObservationIdsChangeUnit {
     try (Stream<Document> backups = template.stream(new Query(), Document.class, BACKUPS)) {
       backups.forEach(
           backup -> {
-            Query after =
-                Query.query(
-                    Criteria.where("_id")
-                        .is(backup.get("_id"))
-                        .and("groups")
-                        .is(backup.get("groups"))
-                        .and("testCases")
-                        .is(backup.get("after")));
-            UpdateResult result =
-                template.updateFirst(
-                    after, new Update().set("testCases", backup.get("before")), collection);
-            if (result.getMatchedCount() == 0
-                && !template.exists(
-                    Query.query(
-                        Criteria.where("_id")
-                            .is(backup.get("_id"))
-                            .and("testCases")
-                            .is(backup.get("before"))),
-                    collection)) {
+            Criteria criteria =
+                Criteria.where("_id").is(backup.get("_id")).and("groups").is(backup.get("groups"));
+            Update rollback = new Update();
+            if (!(backup.get("changes") instanceof List<?> entries)) {
+              throw new IllegalStateException(
+                  "QDM observation rollback backup is missing changes for measure "
+                      + backup.get("_id"));
+            }
+            for (Object entry : entries) {
+              if (!(entry instanceof Document change)
+                  || !(change.get("path") instanceof String path)
+                  || !change.containsKey("beforePresent")
+                  || !change.containsKey("after")) {
+                throw new IllegalStateException(
+                    "QDM observation rollback backup is invalid for measure " + backup.get("_id"));
+              }
+              criteria = criteria.and(path).is(change.get("after"));
+              if (Boolean.TRUE.equals(change.get("beforePresent"))) {
+                rollback.set(path, change.get("before"));
+              } else {
+                rollback.unset(path);
+              }
+            }
+            UpdateResult result = template.updateFirst(Query.query(criteria), rollback, collection);
+            if (result.getMatchedCount() == 0) {
               throw new IllegalStateException(
                   "QDM observation rollback requires manual review for measure "
                       + backup.get("_id"));
