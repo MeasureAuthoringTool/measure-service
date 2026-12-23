@@ -1771,6 +1771,21 @@ public class VersionServiceTest {
     assertFalse(draft.getTestCases().get(0).getHapiOperationOutcome().isSuccessful());
     assertEquals(
         "invalid json", draft.getTestCases().get(0).getHapiOperationOutcome().getMessage());
+    for (TestCase draftedTestCase : draft.getTestCases()) {
+      verify(actionLogService)
+          .logTestCaseAction(
+              draftedTestCase.getId(),
+              ActionType.DRAFTED,
+              "test-user",
+              draft.getId(),
+              "Existing Test Case retained on draft of measure");
+    }
+    verify(actionLogService, never())
+        .logTestCaseAction(
+            eq(testCase.getId()), eq(ActionType.DRAFTED), anyString(), anyString(), anyString());
+    verify(actionLogService, never())
+        .logTestCaseAction(
+            eq(testCase2.getId()), eq(ActionType.DRAFTED), anyString(), anyString(), anyString());
   }
 
   @Test
