@@ -107,6 +107,16 @@ public class TestCaseService {
 
   public TestCase persistTestCase(
       TestCase testCase, String measureId, String username, String accessToken) {
+    return persistTestCase(testCase, measureId, username, accessToken, ActionType.CREATED, null);
+  }
+
+  private TestCase persistTestCase(
+      TestCase testCase,
+      String measureId,
+      String username,
+      String accessToken,
+      ActionType actionType,
+      String additionalActionMessage) {
     final Measure measure = measureService.findActiveMeasureById(measureId);
 
     verifyUniqueTestCaseName(testCase, measure);
@@ -136,10 +146,12 @@ public class TestCaseService {
 
     actionLogService.logTestCaseAction(
         enrichedTestCase.getId(),
-        ActionType.CREATED,
+        actionType,
         username,
         measureId,
-        versionedMeasure ? CREATED_ON_VERSIONED_MEASURE : null);
+        ActionType.CREATED.equals(actionType)
+            ? versionedMeasure ? CREATED_ON_VERSIONED_MEASURE : null
+            : additionalActionMessage);
     log.info(
         "User [{}] successfully created new test case with ID [{}] for the measure with ID[{}] ",
         username,
@@ -498,7 +510,11 @@ public class TestCaseService {
   }
 
   public CopyTestCaseResult copyTestCasesToMeasure(
-      String targetMeasureId, List<TestCase> sourceTestCases, String username, String accessToken) {
+      String targetMeasureId,
+      List<TestCase> sourceTestCases,
+      String sourceMeasureName,
+      String username,
+      String accessToken) {
     List<TestCase> copiedTestCases = new ArrayList<>(sourceTestCases.size());
 
     Measure targetMeasure = measureService.findMeasureById(targetMeasureId);
@@ -541,7 +557,9 @@ public class TestCaseService {
       }
       Optional<TestCase> copiedTestCase = Optional.empty();
       try {
-        copiedTestCase = copyTestCaseToMeasure(targetMeasureId, dupTestCase, username, accessToken);
+        copiedTestCase =
+            copyTestCaseToMeasure(
+                targetMeasureId, dupTestCase, sourceMeasureName, username, accessToken);
       } catch (TestCaseNameLengthException e) {
         failedTestCases.add(sourceTestCase);
       } catch (Exception e) {
@@ -561,12 +579,30 @@ public class TestCaseService {
   }
 
   private Optional<TestCase> copyTestCaseToMeasure(
-      String targetMeasureId, TestCase dupTestCase, String username, String accessToken) {
+      String targetMeasureId,
+      TestCase dupTestCase,
+      String sourceMeasureName,
+      String username,
+      String accessToken) {
     try {
-      return Optional.of(persistTestCase(dupTestCase, targetMeasureId, username, accessToken));
+      return Optional.of(
+          persistTestCase(
+              dupTestCase,
+              targetMeasureId,
+              username,
+              accessToken,
+              ActionType.COPIED_FROM,
+              "Copied from " + sourceMeasureName));
     } catch (DuplicateTestCaseNameException e) {
       dupTestCase.setTitle(dupTestCase.getTitle() + "-" + new ObjectId());
-      return Optional.of(persistTestCase(dupTestCase, targetMeasureId, username, accessToken));
+      return Optional.of(
+          persistTestCase(
+              dupTestCase,
+              targetMeasureId,
+              username,
+              accessToken,
+              ActionType.COPIED_FROM,
+              "Copied from " + sourceMeasureName));
     }
   }
 

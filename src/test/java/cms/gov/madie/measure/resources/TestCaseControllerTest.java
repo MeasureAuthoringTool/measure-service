@@ -332,6 +332,7 @@ public class TestCaseControllerTest {
     when(testCaseService.copyTestCasesToMeasure(
             targetMeasure.getId(),
             List.of(sourceCase1, sourceCase2, sourceCase3),
+            sourceMeasure.getMeasureName(),
             "test.user",
             "TOKEN"))
         .thenReturn(copyResult);
@@ -345,21 +346,14 @@ public class TestCaseControllerTest {
             "TOKEN");
 
     assertSame(copyResult, response.getBody());
-    verify(actionLogService)
-        .logTestCaseAction(
-            copiedCase1.getId(),
-            ActionType.COPIED_FROM,
-            "test.user",
+    verify(testCaseService)
+        .copyTestCasesToMeasure(
             targetMeasure.getId(),
-            "Copied from Source Measure");
-    verify(actionLogService)
-        .logTestCaseAction(
-            copiedCase2.getId(),
-            ActionType.COPIED_FROM,
+            List.of(sourceCase1, sourceCase2, sourceCase3),
+            sourceMeasure.getMeasureName(),
             "test.user",
-            targetMeasure.getId(),
-            "Copied from Source Measure");
-    verifyNoMoreInteractions(actionLogService);
+            "TOKEN");
+    verifyNoInteractions(actionLogService);
   }
 
   @Test
@@ -373,7 +367,11 @@ public class TestCaseControllerTest {
     when(measureService.findMeasureById(sourceMeasure.getId())).thenReturn(sourceMeasure);
     when(measureService.findMeasureById(targetMeasure.getId())).thenReturn(targetMeasure);
     when(testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(sourceCase), "test.user", "TOKEN"))
+            targetMeasure.getId(),
+            List.of(sourceCase),
+            sourceMeasure.getMeasureName(),
+            "test.user",
+            "TOKEN"))
         .thenReturn(
             CopyTestCaseResult.builder()
                 .copiedTestCases(List.of())

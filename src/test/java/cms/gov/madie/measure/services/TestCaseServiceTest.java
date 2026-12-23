@@ -3090,7 +3090,7 @@ public class TestCaseServiceTest implements ResourceUtil {
     // Copy single Test Case to target measure
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
 
     // Verify source Test Case wasn't modified
     assertTrue(
@@ -3190,7 +3190,7 @@ public class TestCaseServiceTest implements ResourceUtil {
     // Copy single Test Case to target measure
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
 
     // Verify source Test Case wasn't modified
     assertTrue(
@@ -3283,7 +3283,7 @@ public class TestCaseServiceTest implements ResourceUtil {
 
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
 
     assertThat(result.getCopiedTestCases().size(), equalTo(1));
     assertTrue(result.getDidClearExpectedValues());
@@ -3344,7 +3344,7 @@ public class TestCaseServiceTest implements ResourceUtil {
 
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
 
     assertThat(result.getCopiedTestCases().size(), equalTo(1));
     assertTrue(result.getDidClearExpectedValues());
@@ -3420,7 +3420,7 @@ public class TestCaseServiceTest implements ResourceUtil {
 
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
 
     assertThat(result.getCopiedTestCases().size(), equalTo(1));
     assertTrue(result.getDidClearExpectedValues());
@@ -3453,7 +3453,7 @@ public class TestCaseServiceTest implements ResourceUtil {
 
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
     assertThat(result.getCopiedTestCases().size(), is(1));
     assertTrue(result.getCopiedTestCases().get(0).getTitle().contains("-"));
   }
@@ -3474,11 +3474,12 @@ public class TestCaseServiceTest implements ResourceUtil {
 
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
     assertThat(result.getCopiedTestCases().size(), is(0));
     assertThat(result.getFailedTestCases().size(), is(1));
     assertThat(result.getFailedTestCases().get(0).getTitle(), is(longName));
     assertThat(targetMeasure.getTestCases().size(), is(1));
+    verifyNoInteractions(actionLogService);
   }
 
   @Test
@@ -3561,7 +3562,7 @@ public class TestCaseServiceTest implements ResourceUtil {
     // Copy single Test Case to target measure
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
 
     // Verify source Test Case wasn't modified
     assertTrue(
@@ -3657,7 +3658,7 @@ public class TestCaseServiceTest implements ResourceUtil {
     // Copy single Test Case to target measure
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
 
     // Verify source Test Case wasn't modified
     assertTrue(source.getGroupPopulations().isEmpty());
@@ -3686,7 +3687,7 @@ public class TestCaseServiceTest implements ResourceUtil {
     // Copy single Test Case to target measure
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
 
     assertThat(
         result.getCopiedTestCases().get(0).getJson(),
@@ -3711,7 +3712,7 @@ public class TestCaseServiceTest implements ResourceUtil {
 
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source), "user.name", "accessToken");
+            targetMeasure.getId(), List.of(source), "Source Measure", "user.name", "accessToken");
 
     assertThat(result.getCopiedTestCases().size(), equalTo(1));
     UUID copiedSetId = result.getCopiedTestCases().get(0).getTestCaseSetId();
@@ -3744,7 +3745,11 @@ public class TestCaseServiceTest implements ResourceUtil {
 
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasure.getId(), List.of(source1, source2), "user.name", "accessToken");
+            targetMeasure.getId(),
+            List.of(source1, source2),
+            "Source Measure",
+            "user.name",
+            "accessToken");
 
     assertThat(result.getCopiedTestCases().size(), equalTo(2));
     UUID copiedSetId1 = result.getCopiedTestCases().get(0).getTestCaseSetId();
@@ -3761,6 +3766,16 @@ public class TestCaseServiceTest implements ResourceUtil {
     // Sources are unchanged
     assertEquals(sourceSetId1, source1.getTestCaseSetId());
     assertEquals(sourceSetId2, source2.getTestCaseSetId());
+    for (TestCase copiedTestCase : result.getCopiedTestCases()) {
+      verify(actionLogService)
+          .logTestCaseAction(
+              copiedTestCase.getId(),
+              ActionType.COPIED_FROM,
+              "user.name",
+              targetMeasure.getId(),
+              "Copied from Source Measure");
+    }
+    verifyNoMoreInteractions(actionLogService);
   }
 
   @Test

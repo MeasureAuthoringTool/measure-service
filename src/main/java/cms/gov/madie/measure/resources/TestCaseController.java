@@ -459,17 +459,11 @@ public class TestCaseController {
     String username = principal.getName().toLowerCase();
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasureId, sourceTestCases, username, accessToken);
-    result
-        .getCopiedTestCases()
-        .forEach(
-            testCase ->
-                actionLogService.logTestCaseAction(
-                    testCase.getId(),
-                    ActionType.COPIED_FROM,
-                    username,
-                    targetMeasureId,
-                    "Copied from " + sourceMeasure.getMeasureName()));
+            targetMeasureId,
+            sourceTestCases,
+            sourceMeasure.getMeasureName(),
+            username,
+            accessToken);
 
     return ResponseEntity.ok(result);
   }
