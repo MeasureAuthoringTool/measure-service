@@ -188,6 +188,22 @@ public final class JsonUtil {
     return null;
   }
 
+  public static String getMeasureCanonical(String testCaseBundle) {
+    JsonNode resourceNode = getResourceNode(testCaseBundle, "MeasureReport");
+    JsonNode measureNode = resourceNode == null ? null : resourceNode.get("measure");
+    return measureNode == null || measureNode.isNull() ? null : measureNode.asText();
+  }
+
+  public static String getMeasureIdentifier(String testCaseBundle) {
+    String canonical = getMeasureCanonical(testCaseBundle);
+    if (StringUtils.isBlank(canonical)) {
+      return null;
+    }
+    String identifier = canonical.substring(canonical.lastIndexOf('/') + 1);
+    int versionSeparator = identifier.indexOf('|');
+    return versionSeparator >= 0 ? identifier.substring(0, versionSeparator) : identifier;
+  }
+
   public static String getTestDescription(String testCaseBundle) {
     JsonNode resourceNode = getResourceNode(testCaseBundle, "MeasureReport");
     if (resourceNode == null || resourceNode.get("extension") == null) {

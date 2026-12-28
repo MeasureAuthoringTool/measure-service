@@ -600,6 +600,19 @@ public class JsonUtilTest implements ResourceUtil {
   }
 
   @Test
+  void testGetMeasureCanonical() {
+    final String json =
+        "{\"resourceType\":\"Bundle\",\"entry\":[{\"resource\":{\"resourceType\":\"MeasureReport\",\"measure\":\"https://madie.cms.gov/Measure/SourceMeasure\"}}]}";
+    assertEquals("https://madie.cms.gov/Measure/SourceMeasure", JsonUtil.getMeasureCanonical(json));
+    assertEquals("SourceMeasure", JsonUtil.getMeasureIdentifier(json));
+  }
+
+  @Test
+  void testGetMeasureCanonicalWhenMeasureReportMissing() {
+    assertNull(JsonUtil.getMeasureCanonical("{\"resourceType\":\"Bundle\",\"entry\":[]}"));
+  }
+
+  @Test
   void testGetTestcaseDescription() {
     final String json =
         "{\"id\":\"6323489059967e30c06d0774\",\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":[{\"resource\": {\"resourceType\": \"MeasureReport\", \"extension\":[{\"url\":\"http://hl7.org/fhir/us/cqfmeasures/StructureDefinition/cqfm-testCaseDescription\",\"valueMarkdown\":\"test case description\"}]}}]}";

@@ -1679,6 +1679,9 @@ public class TestCaseServiceTest implements ResourceUtil {
   void importTestCasesReturnValidOutcomes() {
     measure.setTestCases(List.of(testCase));
     when(measureService.findActiveMeasureById(anyString())).thenReturn(measure);
+    when(measureRepository.findAllByCqlLibraryName(
+            "FollowUpCareforChildrenPrescribedADHDMedicationADDFHIR"))
+        .thenReturn(List.of(Measure.builder().measureName("Source Measure").build()));
 
     TestCase updatedTestCase = testCase;
     updatedTestCase.setJson(testCaseImportWithMeasureReport);
@@ -1706,6 +1709,14 @@ public class TestCaseServiceTest implements ResourceUtil {
     assertEquals(
         testCase.getDescription(), JsonUtil.getTestDescription(testCaseImportWithMeasureReport));
     assertTrue(response.get(0).isSuccessful());
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase.getId(),
+            ActionType.IMPORTED,
+            "test.user",
+            measure.getId(),
+            "Imported from Source Measure");
+    verifyNoMoreInteractions(actionLogService);
   }
 
   @Test
@@ -1755,6 +1766,15 @@ public class TestCaseServiceTest implements ResourceUtil {
     assertEquals(
         capturedTestCase.getDescription(),
         JsonUtil.getTestDescription(testCaseImportWithMeasureReport));
+    verify(actionLogService)
+        .logTestCaseAction(
+            testCase.getId(),
+            ActionType.IMPORTED,
+            "test.user",
+            measure.getId(),
+            "Imported from FollowUpCareforChildrenPrescribedADHDMedicationADDFHIR");
+    verify(actionLogService, never())
+        .logTestCaseAction(any(), eq(ActionType.CREATED), any(), any(), any());
   }
 
   @Test
@@ -1822,6 +1842,7 @@ public class TestCaseServiceTest implements ResourceUtil {
     assertFalse(response.get(0).isSuccessful());
     assertEquals(
         "Could not find Measure with id: " + measure.getId(), response.get(0).getMessage());
+    verifyNoInteractions(actionLogService);
   }
 
   @Test
@@ -2394,6 +2415,7 @@ public class TestCaseServiceTest implements ResourceUtil {
     assertNotNull(testCase.getDescription());
     assertEquals(testCase.getDescription(), JsonUtil.getTestDescriptionQdm(testCaseImportQdm));
     assertTrue(response.get(0).isSuccessful());
+    verifyNoInteractions(actionLogService);
   }
 
   @Test
