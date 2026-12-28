@@ -4111,6 +4111,14 @@ public class TestCaseServiceTest implements ResourceUtil {
 
     assertTrue(((List<String>) response.get("updated")).contains("Group1 - Title1"));
     assertTrue(((List<String>) response.get("failed")).isEmpty());
+    verify(actionLogService)
+        .logTestCaseAction(
+            updatedTestCase.getId(),
+            ActionType.MAKE_JSON_MATCH_UI,
+            "user1",
+            "measure1",
+            "The test case JSON was updated to match the UI.");
+    verifyNoMoreInteractions(actionLogService);
   }
 
   @Test
@@ -4130,5 +4138,29 @@ public class TestCaseServiceTest implements ResourceUtil {
     assertTrue(((List<String>) response.get("failed")).contains("Group1 - Title1"));
     assertTrue(((List<String>) response.get("updated")).isEmpty());
     verify(testCaseLockService, never()).lockTestCase(anyString(), anyString(), anyString());
+    verifyNoInteractions(actionLogService);
+  }
+
+  @Test
+  void testUpdateJsonWithGroupAndTitle_SaveFails() {
+    TestCase testCase =
+        TestCase.builder()
+            .id("1")
+            .series("Group1")
+            .title("Title1")
+            .json(
+                "{\"entry\":[{\"resource\":{\"resourceType\":\"Patient\",\"name\":[{\"family\":\"oldGroup\",\"given\":[\"oldTitle\"]}]}}]}")
+            .build();
+    doThrow(new RuntimeException("save failed"))
+        .when(testCaseService)
+        .updateTestCase(any(), anyString(), anyString(), anyString());
+
+    Map<String, Object> response =
+        testCaseService.updateQiCoreJsonWithGroupAndTitle(
+            List.of(testCase), "user1", "measure1", "accessToken");
+
+    assertTrue(((List<String>) response.get("failed")).contains("Group1 - Title1"));
+    assertTrue(((List<String>) response.get("updated")).isEmpty());
+    verifyNoInteractions(actionLogService);
   }
 }

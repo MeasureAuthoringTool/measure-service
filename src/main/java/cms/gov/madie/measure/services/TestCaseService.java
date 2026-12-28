@@ -1033,7 +1033,6 @@ public class TestCaseService {
 
   public Map<String, Object> updateQiCoreJsonWithGroupAndTitle(
       List<TestCase> testCases, String userName, String measureId, String accessToken) {
-    Map<String, Object> response = new HashMap<>();
     List<String> updatedTestCases = new ArrayList<>();
     List<String> failedTestCases = new ArrayList<>();
     List<String> testCaseIds = testCases.stream().map(TestCase::getId).toList();
@@ -1046,7 +1045,6 @@ public class TestCaseService {
       List<LockInfo> failedLocks =
           testCaseLockService.lockAllTestCases(measureId, testCaseIds, userName);
       if (!failedLocks.isEmpty()) {
-        // Handle failed locks
         testCases =
             testCases.stream()
                 .filter(
@@ -1063,7 +1061,6 @@ public class TestCaseService {
                     })
                 .toList();
       }
-      // Process remaining test cases
       for (TestCase testCase : testCases) {
         try {
           if (StringUtils.isBlank(testCase.getJson())) {
@@ -1076,7 +1073,13 @@ public class TestCaseService {
               TestCaseServiceUtil.parseAndUpdateJsonWithGroupAndTitle(
                   testCase.getJson(), testCase.getSeries(), testCase.getTitle());
           testCase.setJson(updatedJson);
-          updateTestCase(testCase, measureId, userName, accessToken);
+          TestCase updatedTestCase = updateTestCase(testCase, measureId, userName, accessToken);
+          actionLogService.logTestCaseAction(
+              updatedTestCase.getId(),
+              ActionType.MAKE_JSON_MATCH_UI,
+              userName,
+              measureId,
+              "The test case JSON was updated to match the UI.");
           updatedTestCases.add(
               TestCaseServiceUtil.getTestCaseDisplayName(
                   testCase.getSeries(), testCase.getTitle()));
@@ -1090,10 +1093,8 @@ public class TestCaseService {
     } finally {
       testCaseLockService.unlockAllTestCases(testCaseIds, userName);
     }
-    response.put("updated", updatedTestCases);
-    response.put("failed", failedTestCases);
     log.info("Updated test cases JSON with group and title: {}", updatedTestCases);
     log.info("Failed updating test cases JSON with group and title: {}", failedTestCases);
-    return response;
+    return new HashMap<>(Map.of("updated", updatedTestCases, "failed", failedTestCases));
   }
 }
