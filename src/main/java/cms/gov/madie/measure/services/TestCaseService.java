@@ -850,6 +850,15 @@ public class TestCaseService {
           userName,
           updatedTestCase.getPatientId());
 
+      if (!ModelType.QDM_5_6.getValue().equalsIgnoreCase(model)) {
+        actionLogService.logTestCaseAction(
+            updatedTestCase.getId(),
+            ActionType.IMPORTED,
+            userName,
+            measureId,
+            "Imported from " + resolveImportedMeasureName(testCaseImportRequest.getJson()));
+      }
+
       LockInfo lock = testCaseLockService.unlockTestCase(existingTestCase.getId(), userName);
       if (lock != null) {
         if (!lock.isLocked()) {
@@ -910,6 +919,23 @@ public class TestCaseService {
           "Unable to import test case, please try again. "
               + "If the error persists, Please contact helpdesk.");
       return failureOutcome;
+    }
+  }
+
+  private String resolveImportedMeasureName(String json) {
+    String sourceIdentifier = JsonUtil.getMeasureIdentifier(json);
+    if (StringUtils.isBlank(sourceIdentifier)) {
+      return "Unknown Measure";
+    }
+    try {
+      return measureRepository.findAllByCqlLibraryName(sourceIdentifier).stream()
+          .map(measure -> measure == null ? null : measure.getMeasureName())
+          .filter(StringUtils::isNotBlank)
+          .findFirst()
+          .orElse(sourceIdentifier);
+    } catch (Exception exception) {
+      log.warn("Unable to resolve imported source measure [{}]", sourceIdentifier, exception);
+      return sourceIdentifier;
     }
   }
 
