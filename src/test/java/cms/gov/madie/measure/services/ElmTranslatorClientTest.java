@@ -116,13 +116,14 @@ class ElmTranslatorClientTest {
             content().contentType(new MediaType(MediaType.TEXT_PLAIN, StandardCharsets.UTF_8)))
         .andExpect(header(HttpHeaders.CONTENT_LENGTH, Integer.toString(expectedBody.length)))
         .andExpect(content().bytes(expectedBody))
-        .andRespond(withSuccess());
+        .andRespond(withSuccess("{\"json\":\"{}\"}", MediaType.APPLICATION_JSON));
 
     // when
-    client.getElmJson(cql, ModelType.QI_CORE.getValue());
+    ElmJson result = client.getElmJson(cql, ModelType.QI_CORE.getValue());
 
     // then
     server.verify();
+    assertEquals("{}", result.getJson());
   }
 
   @Test
