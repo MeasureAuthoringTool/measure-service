@@ -47,15 +47,16 @@ public class TestCaseController {
   public ResponseEntity<TestCase> addTestCase(
       @RequestBody @Validated(TestCase.ValidationSequence.class) TestCase testCase,
       @PathVariable String measureId,
+      @RequestParam(required = false) String sourceTestCaseId,
       @RequestHeader("Authorization") String accessToken,
       Principal principal) {
 
     sanitizeTestCase(testCase);
+    TestCase savedTestCase =
+        testCaseService.persistTestCase(
+            testCase, measureId, principal.getName().toLowerCase(), accessToken, sourceTestCaseId);
 
-    return ResponseEntity.status(HttpStatus.CREATED)
-        .body(
-            testCaseService.persistTestCase(
-                testCase, measureId, principal.getName().toLowerCase(), accessToken));
+    return ResponseEntity.status(HttpStatus.CREATED).body(savedTestCase);
   }
 
   @GetMapping(ControllerUtil.TEST_CASES)

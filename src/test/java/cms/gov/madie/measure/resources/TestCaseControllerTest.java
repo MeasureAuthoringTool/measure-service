@@ -83,15 +83,36 @@ public class TestCaseControllerTest {
 
     doReturn(testCase)
         .when(testCaseService)
-        .persistTestCase(any(TestCase.class), any(String.class), any(String.class), anyString());
+        .persistTestCase(
+            any(TestCase.class), any(String.class), any(String.class), anyString(), isNull());
 
     TestCase newTestCase = new TestCase();
 
     ResponseEntity<TestCase> response =
-        controller.addTestCase(newTestCase, measure.getId(), "TOKEN", principal);
+        controller.addTestCase(newTestCase, measure.getId(), null, "TOKEN", principal);
     assertNotNull(response.getBody());
     assertNotNull(response.getBody());
     assertEquals("TESTID", response.getBody().getId());
+  }
+
+  @Test
+  void cloneTestCaseUsesClonePersistencePath() {
+    Principal principal = mock(Principal.class);
+    when(principal.getName()).thenReturn("test.user");
+    TestCase cloned = testCase.toBuilder().id(null).build();
+    TestCase savedClone = cloned.toBuilder().id("clone-id").build();
+    when(testCaseService.persistTestCase(
+            cloned, measure.getId(), "test.user", "TOKEN", "source-case-id"))
+        .thenReturn(savedClone);
+
+    ResponseEntity<TestCase> response =
+        controller.addTestCase(cloned, measure.getId(), "source-case-id", "TOKEN", principal);
+
+    assertSame(savedClone, response.getBody());
+    verify(testCaseService)
+        .persistTestCase(cloned, measure.getId(), "test.user", "TOKEN", "source-case-id");
+    verify(testCaseService, never())
+        .persistTestCase(any(TestCase.class), anyString(), anyString(), anyString(), isNull());
   }
 
   @Test
@@ -215,13 +236,14 @@ public class TestCaseControllerTest {
 
     doReturn(testCase)
         .when(testCaseService)
-        .persistTestCase(any(TestCase.class), any(String.class), any(String.class), anyString());
+        .persistTestCase(
+            any(TestCase.class), any(String.class), any(String.class), anyString(), isNull());
 
     TestCase newTestCase = new TestCase();
     newTestCase.setDescription("TESTCASEDESCRIPTION<script>alert('Wufff!')</script>");
 
     ResponseEntity<TestCase> response =
-        controller.addTestCase(newTestCase, measure.getId(), "TOKEN", principal);
+        controller.addTestCase(newTestCase, measure.getId(), null, "TOKEN", principal);
     assertEquals("TESTID", response.getBody().getId());
     assertEquals("TESTCASEDESCRIPTION", response.getBody().getDescription());
   }

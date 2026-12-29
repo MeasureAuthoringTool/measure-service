@@ -95,7 +95,7 @@ public class TestCaseControllerMvcTest {
   public void testNewTestCase(int descriptionLength) throws Exception {
     testCase.setDescription("a".repeat(descriptionLength));
     when(testCaseService.persistTestCase(
-            any(TestCase.class), any(String.class), any(String.class), anyString()))
+            any(TestCase.class), any(String.class), any(String.class), anyString(), isNull()))
         .thenReturn(testCase);
 
     mockMvc
@@ -119,7 +119,8 @@ public class TestCaseControllerMvcTest {
             testCaseCaptor.capture(),
             measureIdCaptor.capture(),
             usernameCaptor.capture(),
-            anyString());
+            anyString(),
+            isNull());
     TestCase persistedTestCase = testCaseCaptor.getValue();
     assertEquals(testCase.getDescription(), persistedTestCase.getDescription());
     assertEquals(TEST_JSON, persistedTestCase.getJson());
@@ -390,7 +391,7 @@ public class TestCaseControllerMvcTest {
   @Test
   public void testNewTestCaseTitleNotUnique() throws Exception {
     when(testCaseService.persistTestCase(
-            any(TestCase.class), any(String.class), any(String.class), anyString()))
+            any(TestCase.class), any(String.class), any(String.class), anyString(), isNull()))
         .thenThrow(new DuplicateTestCaseNameException());
 
     MvcResult result =
@@ -574,7 +575,7 @@ public class TestCaseControllerMvcTest {
                 .build()));
 
     when(testCaseService.persistTestCase(
-            any(TestCase.class), any(String.class), any(String.class), anyString()))
+            any(TestCase.class), any(String.class), any(String.class), anyString(), isNull()))
         .thenReturn(testCase);
 
     mockMvc
@@ -593,7 +594,8 @@ public class TestCaseControllerMvcTest {
             testCaseCaptor.capture(),
             measureIdCaptor.capture(),
             usernameCaptor.capture(),
-            anyString());
+            anyString(),
+            isNull());
     TestCase persistedTestCase = testCaseCaptor.getValue();
     assertEquals(TEST_DESCRIPTION, persistedTestCase.getDescription());
     assertEquals(TEST_JSON, persistedTestCase.getJson());
@@ -619,7 +621,7 @@ public class TestCaseControllerMvcTest {
                 .build()));
 
     when(testCaseService.persistTestCase(
-            any(TestCase.class), any(String.class), any(String.class), anyString()))
+            any(TestCase.class), any(String.class), any(String.class), anyString(), isNull()))
         .thenReturn(testCase);
 
     mockMvc
@@ -638,7 +640,8 @@ public class TestCaseControllerMvcTest {
             testCaseCaptor.capture(),
             measureIdCaptor.capture(),
             usernameCaptor.capture(),
-            anyString());
+            anyString(),
+            isNull());
     TestCase persistedTestCase = testCaseCaptor.getValue();
     assertEquals(TEST_DESCRIPTION, persistedTestCase.getDescription());
     assertEquals(TEST_JSON, persistedTestCase.getJson());
