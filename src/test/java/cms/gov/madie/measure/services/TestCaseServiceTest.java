@@ -162,6 +162,52 @@ public class TestCaseServiceTest implements ResourceUtil {
             "Test Case created on versioned measure");
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = ModelType.class,
+      names = {"QDM_5_6", "QI_CORE", "QI_CORE_6_0_0"})
+  void persistsCloneAndLogsClonedWithoutCreated(ModelType model) {
+    measure.setModel(model.getValue());
+    when(measureService.findActiveMeasureById(measure.getId())).thenReturn(measure);
+    when(measureRepository.addOrUpdateTestCase(anyString(), any(TestCase.class)))
+        .thenReturn(measure);
+    when(testCaseValidationService.validateTestCaseAsResource(
+            any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
+
+    TestCase cloned =
+        testCaseService.persistTestCase(
+            testCase, measure.getId(), "test.user", "TOKEN", "source-case-id");
+
+    verify(actionLogService)
+        .logTestCaseAction(
+            cloned.getId(),
+            ActionType.CLONED,
+            "test.user",
+            measure.getId(),
+            "Cloned from source-case-id");
+    verify(actionLogService, never())
+        .logTestCaseAction(any(), eq(ActionType.CREATED), any(), any(), any(String[].class));
+    verifyNoMoreInteractions(actionLogService);
+  }
+
+  @Test
+  void failedCloneDoesNotLogCloned() {
+    when(measureService.findActiveMeasureById(measure.getId())).thenReturn(measure);
+    when(measureRepository.addOrUpdateTestCase(anyString(), any(TestCase.class))).thenReturn(null);
+    when(testCaseValidationService.validateTestCaseAsResource(
+            any(TestCase.class), any(ModelType.class), anyString(), anyBoolean()))
+        .thenAnswer(invocation -> invocation.getArgument(0, TestCase.class));
+
+    assertThrows(
+        ResourceNotFoundException.class,
+        () ->
+            testCaseService.persistTestCase(
+                testCase, measure.getId(), "test.user", "TOKEN", "source-case-id"));
+
+    verifyNoInteractions(actionLogService);
+  }
+
   @Test
   void logsCreatedWithoutNotesForDraftMeasure() {
     // given

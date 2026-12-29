@@ -107,7 +107,20 @@ public class TestCaseService {
 
   public TestCase persistTestCase(
       TestCase testCase, String measureId, String username, String accessToken) {
-    return persistTestCase(testCase, measureId, username, accessToken, ActionType.CREATED, null);
+    return persistTestCase(testCase, measureId, username, accessToken, null);
+  }
+
+  public TestCase persistTestCase(
+      TestCase testCase, String measureId, String username, String accessToken, String sourceId) {
+    return StringUtils.isBlank(sourceId)
+        ? persistTestCase(testCase, measureId, username, accessToken, ActionType.CREATED, null)
+        : persistTestCase(
+            testCase,
+            measureId,
+            username,
+            accessToken,
+            ActionType.CLONED,
+            "Cloned from " + sourceId);
   }
 
   private TestCase persistTestCase(
@@ -118,7 +131,6 @@ public class TestCaseService {
       ActionType actionType,
       String additionalActionMessage) {
     final Measure measure = measureService.findActiveMeasureById(measureId);
-
     verifyUniqueTestCaseName(testCase, measure);
     if (StringUtils.join(testCase.getTitle(), testCase.getSeries()).length() > 250) {
       throw new TestCaseNameLengthException(testCase.getId());
@@ -134,16 +146,13 @@ public class TestCaseService {
             ModelType.valueOfName(measure.getModel()),
             accessToken,
             lenientPatientRefs);
-
     boolean versionedMeasure = !measure.getMeasureMetaData().isDraft();
     if (enrichedTestCase != null && versionedMeasure) {
       enrichedTestCase.setCreatedBeforeVersioning(false);
     }
-
     if (measureRepository.addOrUpdateTestCase(measureId, enrichedTestCase) == null) {
       throw new ResourceNotFoundException("Measure", measureId);
     }
-
     actionLogService.logTestCaseAction(
         enrichedTestCase.getId(),
         actionType,
@@ -217,7 +226,6 @@ public class TestCaseService {
     return validatedTestCases;
   }
 
-  // updateTestCase for QDM
   public TestCase updateTestCase(
       TestCase testCase, String measureId, String username, String accessToken) {
     Measure measure = getAndCheckMeasure(measureId, testCase.getId(), username);
@@ -226,7 +234,6 @@ public class TestCaseService {
     return validateAndSave(testCase, measure, username, accessToken);
   }
 
-  // common method 1 for two overloading updateTestCase() method
   private Measure getAndCheckMeasure(String measureId, String testCaseId, String username) {
     Measure measure = measureService.findMeasureById(measureId);
     if (measure == null) {
@@ -240,7 +247,6 @@ public class TestCaseService {
     return measure;
   }
 
-  // common method 2 for two overloading updateTestCase() method
   private boolean handleTestCasesForUpdate(
       TestCase testCase, String measureId, String username, Measure measure) {
     TestCaseServiceUtil.checkTestCaseSpecialCharacters(testCase);
@@ -265,7 +271,6 @@ public class TestCaseService {
       testCase.setValidationTaskId(existing.getValidationTaskId());
       measure.getTestCases().remove(existing);
     } else {
-      // still allowing upsert
       testCase.setId(ObjectId.get().toString());
       testCase.setCreatedAt(now);
       testCase.setCreatedBy(username);
@@ -276,7 +281,6 @@ public class TestCaseService {
     return existingOpt.isPresent();
   }
 
-  // common method 3 for two overloading updateTestCase() method
   private TestCase validateAndSave(
       TestCase testCase, Measure measure, String username, String accessToken) {
     boolean lenientPatientRefs = MeasureUtil.isInvalidTestCaseExecutionEnabled(measure);
@@ -527,8 +531,6 @@ public class TestCaseService {
     for (TestCase sourceTestCase : sourceTestCases) {
       TestCase dupTestCase = sourceTestCase.deepCopy();
 
-      // Check and update any fields with proper timestamp
-      // Only applies to QiCore
       if (!targetMeasure.getModel().equals(ModelType.QDM_5_6.getValue())) {
         dupTestCase.setJson(convertDateTimeToUTC(dupTestCase.getJson()));
       }
@@ -537,7 +539,6 @@ public class TestCaseService {
         dupTestCase.setCreatedBeforeVersioning(false);
       }
 
-      // Empty Test Case Group Populations match any Measure Pop Criteria.
       boolean doesPopCriteriaMatch =
           isEmpty(dupTestCase.getGroupPopulations())
               || TestCaseServiceUtil.matchCriteriaGroups(
@@ -546,8 +547,6 @@ public class TestCaseService {
       if (!doesPopCriteriaMatch) {
         clearedExpectedValues = true;
         clearExpectedValues(dupTestCase);
-        // When the target has fewer groups than the source, drop the extra group
-        // populations to prevent IndexOutOfBoundsExceptions and stale data.
         if (isNotEmpty(targetGroups)
             && isNotEmpty(dupTestCase.getGroupPopulations())
             && dupTestCase.getGroupPopulations().size() > targetGroups.size()) {
@@ -748,8 +747,6 @@ public class TestCaseService {
         testCaseGroupPopulations =
             TestCaseServiceUtil.assignStratificationValuesQiCore(testCaseGroupPopulations, groups);
       }
-      // Compare main populations from the measure pop criteria against incoming test case.
-      // Check includes Stratification and excludes Observations.
       boolean matched =
           TestCaseServiceUtil.matchCriteriaGroups(testCaseGroupPopulations, groups, newTestCase);
       if (!matched) {
