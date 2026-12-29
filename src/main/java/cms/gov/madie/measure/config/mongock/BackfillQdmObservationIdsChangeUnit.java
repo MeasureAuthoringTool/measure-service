@@ -7,13 +7,6 @@ import gov.cms.madie.models.measure.MeasureScoring;
 import io.mongock.api.annotations.ChangeUnit;
 import io.mongock.api.annotations.Execution;
 import io.mongock.api.annotations.RollbackExecution;
-import java.io.BufferedWriter;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -23,8 +16,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.bson.types.ObjectId;
 import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.core.env.Environment;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -33,33 +24,16 @@ import org.springframework.data.mongodb.core.query.Update;
 @ChangeUnit(id = "backfill_qdm_observation_ids_mat10601", order = "3", author = "madie_dev")
 public class BackfillQdmObservationIdsChangeUnit {
   static final String BACKUPS = "qdmObservationBackfillBackups";
-  static final String REPORT_DIRECTORY = "madie.qdm-observation-backfill.report-directory";
-  static final String BEFORE_REPORT = "MAT-10601_affected_measures_before.csv";
-  static final String AFTER_REPORT = "MAT-10601_affected_measures_after.csv";
 
   @Execution
-  public void execute(MongoTemplate mongoTemplate, Environment environment) {
+  public void execute(MongoTemplate mongoTemplate) {
     String collection = mongoTemplate.getCollectionName(Measure.class);
-    Path directory = Path.of(environment.getProperty(REPORT_DIRECTORY, ".")).toAbsolutePath();
-    writeReport(mongoTemplate, collection, directory.resolve(BEFORE_REPORT));
+    logReport(mongoTemplate, collection, "before");
     Query query = qdmQuery();
-    int[] counts = new int[3];
     try (Stream<Document> measures = mongoTemplate.stream(query, Document.class, collection)) {
-      measures.forEach(
-          measure -> {
-            counts[0]++;
-            if (backfill(mongoTemplate, collection, measure, counts)) {
-              counts[1]++;
-            }
-          });
+      measures.forEach(measure -> backfill(mongoTemplate, collection, measure));
     }
-    writeReport(mongoTemplate, collection, directory.resolve(AFTER_REPORT));
-    log.info(
-        "Completed backfill_qdm_observation_ids_mat10601: measures scanned {}, updated {},"
-            + " unresolved observation mappings {}",
-        counts[0],
-        counts[1],
-        counts[2]);
+    logReport(mongoTemplate, collection, "after");
   }
 
   private static Query qdmQuery() {
@@ -70,119 +44,53 @@ public class BackfillQdmObservationIdsChangeUnit {
             .in(MeasureScoring.RATIO.toString(), MeasureScoring.CONTINUOUS_VARIABLE.toString()));
   }
 
-  private void writeReport(MongoTemplate template, String collection, Path report) {
-    Path temporary = null;
-    try {
-      Files.createDirectories(report.getParent());
-      temporary = Files.createTempFile(report.getParent(), "MAT-10601_", ".tmp");
-      ReportCounts totals = new ReportCounts();
-      Query query = qdmQuery().with(Sort.by("_id"));
-      query.fields().include("measureName").include("testCases.groupPopulations");
-      try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8);
-          Stream<Document> measures = template.stream(query, Document.class, collection)) {
-        csvRow(writer, "measureName", "measureId");
-        var iterator = measures.iterator();
-        while (iterator.hasNext()) {
-          Document measure = iterator.next();
-          totals.scannedMeasures++;
-          ReportCounts affected = affectedCounts(measure);
-          totals.affectedTestCases += affected.affectedTestCases;
-          totals.affectedObservations += affected.affectedObservations;
-          totals.missingIds += affected.missingIds;
-          totals.missingReferences += affected.missingReferences;
-          if (affected.affectedObservations > 0) {
-            totals.affectedMeasures++;
-            csvRow(writer, measure.get("measureName"), idString(measure.get("_id")));
-          }
-        }
-        csvRow(writer, "", "");
-        csvRow(writer, "summary", "count");
-        csvRow(writer, "scannedMeasures", totals.scannedMeasures);
-        csvRow(writer, "affectedMeasures", totals.affectedMeasures);
-        csvRow(writer, "affectedTestCases", totals.affectedTestCases);
-        csvRow(writer, "affectedObservations", totals.affectedObservations);
-        csvRow(writer, "observationsMissingId", totals.missingIds);
-        csvRow(writer, "observationsMissingCriteriaReference", totals.missingReferences);
-      }
-      Files.move(
-          temporary, report, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-      log.info("QDM observation backfill report written to [{}]", report);
-    } catch (IOException ex) {
-      throw new UncheckedIOException("Failed to write QDM observation report " + report, ex);
-    } finally {
-      if (temporary != null) {
-        try {
-          Files.deleteIfExists(temporary);
-        } catch (IOException ex) {
-          log.warn("Could not remove temporary QDM observation report [{}]", temporary, ex);
-        }
-      }
+  private void logReport(MongoTemplate template, String collection, String phase) {
+    Query query = qdmQuery();
+    query.fields().include("testCases.groupPopulations");
+    try (Stream<Document> measures = template.stream(query, Document.class, collection)) {
+      long affectedMeasures = measures.filter(this::hasAffectedObservations).count();
+      log.info("MAT-10601 {} affected measures: {}", phase, affectedMeasures);
     }
   }
 
-  private static void csvRow(BufferedWriter writer, Object first, Object second)
-      throws IOException {
-    writer.write(csvCell(first) + "," + csvCell(second) + "\r\n");
-  }
-
-  private static String csvCell(Object value) {
-    String text = value == null ? "" : value.toString();
-    // Quoting alone does not prevent spreadsheet formula execution.
-    if (text.stripLeading().matches("(?s)^[=+@-].*")) {
-      text = "'" + text;
-    }
-    return "\"" + text.replace("\"", "\"\"") + "\"";
-  }
-
-  private static ReportCounts affectedCounts(Document measure) {
-    ReportCounts counts = new ReportCounts();
+  private boolean hasAffectedObservations(Document measure) {
     if (!(measure.get("testCases") instanceof List<?> testCases)) {
-      return counts;
+      return false;
     }
     for (Object entry : testCases) {
-      long before = counts.affectedObservations;
       if (entry instanceof Document testCase
           && testCase.get("groupPopulations") instanceof List<?> groups) {
         for (Object groupEntry : groups) {
           if (groupEntry instanceof Document group) {
-            countObservations(group, counts);
+            if (hasMissingObservationFields(group)) {
+              return true;
+            }
             if (group.get("stratificationValues") instanceof List<?> strata) {
               for (Object stratum : strata) {
-                if (stratum instanceof Document document) {
-                  countObservations(document, counts);
+                if (stratum instanceof Document document && hasMissingObservationFields(document)) {
+                  return true;
                 }
               }
             }
           }
         }
       }
-      if (counts.affectedObservations > before) {
-        counts.affectedTestCases++;
-      }
     }
-    return counts;
+    return false;
   }
 
-  private static void countObservations(Document source, ReportCounts counts) {
+  private static boolean hasMissingObservationFields(Document source) {
     if (!(source.get("populationValues") instanceof List<?> values)) {
-      return;
+      return false;
     }
     for (Object entry : values) {
-      if (!(entry instanceof Document value) || observationPopulation(value.get("name")) == null) {
-        continue;
-      }
-      boolean id = missing(value.get("_id"));
-      boolean reference = missing(value.get("criteriaReference"));
-      if (id || reference) {
-        counts.affectedObservations++;
-      }
-      if (id) {
-        counts.missingIds++;
-      }
-      if (reference) {
-        counts.missingReferences++;
+      if (entry instanceof Document value
+          && observationPopulation(value.get("name")) != null
+          && (missing(value.get("_id")) || missing(value.get("criteriaReference")))) {
+        return true;
       }
     }
+    return false;
   }
 
   private static String observationPopulation(Object name) {
@@ -194,23 +102,13 @@ public class BackfillQdmObservationIdsChangeUnit {
     };
   }
 
-  private static class ReportCounts {
-    private long scannedMeasures;
-    private long affectedMeasures;
-    private long affectedTestCases;
-    private long affectedObservations;
-    private long missingIds;
-    private long missingReferences;
-  }
-
-  private boolean backfill(
-      MongoTemplate template, String collection, Document measure, int[] counts) {
+  private void backfill(MongoTemplate template, String collection, Document measure) {
     if (!(measure.get("testCases") instanceof List<?> testCases)) {
-      return false;
+      return;
     }
     Document expected = copy(measure);
     List<?> expectedCases = (List<?>) expected.get("testCases");
-    BackfillUpdate backfill = new BackfillUpdate(measure, counts);
+    BackfillUpdate backfill = new BackfillUpdate(measure);
     for (int t = 0; t < testCases.size(); t++) {
       if (!(testCases.get(t) instanceof Document testCase)
           || !(testCase.get("groupPopulations") instanceof List<?> testGroups)) {
@@ -228,7 +126,7 @@ public class BackfillQdmObservationIdsChangeUnit {
       }
     }
     if (backfill.update.getUpdateObject().isEmpty()) {
-      return false;
+      return;
     }
     Document backup =
         new Document("_id", measure.get("_id"))
@@ -252,7 +150,6 @@ public class BackfillQdmObservationIdsChangeUnit {
       throw new IllegalStateException(
           "QDM observation backfill detected a concurrent change to measure " + measure.get("_id"));
     }
-    return true;
   }
 
   private record ObservationSource(
@@ -260,13 +157,11 @@ public class BackfillQdmObservationIdsChangeUnit {
 
   private static class BackfillUpdate {
     private final Document measure;
-    private final int[] counts;
     private final Update update = new Update();
     private final List<Document> changes = new ArrayList<>();
 
-    private BackfillUpdate(Document measure, int[] counts) {
+    private BackfillUpdate(Document measure) {
       this.measure = measure;
-      this.counts = counts;
     }
 
     private void addGroup(Document testGroup, Document expectedGroup, String prefix) {
@@ -313,7 +208,6 @@ public class BackfillQdmObservationIdsChangeUnit {
       String valuePath = source.path() + ".populationValues." + index;
       Object reference = findReference(group, population);
       if (!validMapping(group, population, value, reference)) {
-        counts[2]++;
         log.warn(
             "QDM observation backfill: unresolved mapping on measure [{}], path [{}], type [{}]",
             measure.get("_id"),
@@ -324,7 +218,6 @@ public class BackfillQdmObservationIdsChangeUnit {
       if (missing(value.get("_id"))) {
         String id = observationId(source, population);
         if (id == null) {
-          counts[2]++;
           log.warn(
               "QDM observation backfill: ambiguous or unavailable parent observation ID"
                   + " on measure [{}], path [{}], type [{}]",

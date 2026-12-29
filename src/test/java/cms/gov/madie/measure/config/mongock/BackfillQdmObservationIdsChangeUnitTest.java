@@ -7,10 +7,6 @@ import static org.mockito.Mockito.*;
 import com.mongodb.client.result.UpdateResult;
 import com.mongodb.client.MongoClients;
 import gov.cms.madie.models.measure.Measure;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
 import org.bson.Document;
@@ -19,20 +15,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
-import org.springframework.mock.env.MockEnvironment;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 @ExtendWith(MockitoExtension.class)
 class BackfillQdmObservationIdsChangeUnitTest {
   @Mock MongoTemplate template;
-  @TempDir Path reports;
-  private MockEnvironment environment;
   private final BackfillQdmObservationIdsChangeUnit migration =
       new BackfillQdmObservationIdsChangeUnit();
   private Document measure;
@@ -41,9 +35,6 @@ class BackfillQdmObservationIdsChangeUnitTest {
 
   @BeforeEach
   void setup() {
-    environment =
-        new MockEnvironment()
-            .withProperty(BackfillQdmObservationIdsChangeUnit.REPORT_DIRECTORY, reports.toString());
     ObjectId groupId = new ObjectId();
     group =
         new Document("_id", groupId)
@@ -81,7 +72,8 @@ class BackfillQdmObservationIdsChangeUnitTest {
   }
 
   @Test
-  void reportsActualBeforeAndAfterCountsWithEscapedMeasureNames() throws IOException {
+  @ExtendWith(OutputCaptureExtension.class)
+  void logsOnlyAffectedMeasureCountsBeforeAndAfterUpdates(CapturedOutput output) {
     measure.put("measureName", "Measure, \"quoted\"\nname");
     Document unresolved = Document.parse(measure.toJson());
     unresolved.put("_id", new ObjectId());
@@ -107,42 +99,17 @@ class BackfillQdmObservationIdsChangeUnitTest {
     when(template.updateFirst(any(Query.class), any(Update.class), eq("measure")))
         .thenAnswer(
             invocation -> {
-              String before =
-                  Files.readString(
-                      reports.resolve(BackfillQdmObservationIdsChangeUnit.BEFORE_REPORT));
-              assertTrue(before.contains("\"affectedMeasures\",\"2\""));
-              assertFalse(
-                  Files.exists(reports.resolve(BackfillQdmObservationIdsChangeUnit.AFTER_REPORT)));
+              assertTrue(output.getOut().contains("MAT-10601 before affected measures: 2"));
+              assertFalse(output.getOut().contains("MAT-10601 after affected measures:"));
               return UpdateResult.acknowledged(1, 1L, null);
             });
-    migration.execute(template, environment);
-    String before =
-        Files.readString(reports.resolve(BackfillQdmObservationIdsChangeUnit.BEFORE_REPORT));
-    assertTrue(before.startsWith("\"measureName\",\"measureId\"\r\n"));
-    assertTrue(before.contains("\"Measure, \"\"quoted\"\"\nname\",\"" + measure.get("_id") + "\""));
-    assertTrue(before.contains("\"'=Unresolved\",\"" + unresolved.get("_id") + "\""));
-    assertTrue(before.contains("\"scannedMeasures\",\"3\""));
-    assertTrue(before.contains("\"affectedTestCases\",\"2\""));
-    assertTrue(before.contains("\"affectedObservations\",\"4\""));
-    assertTrue(before.contains("\"observationsMissingId\",\"2\""));
-    assertTrue(before.contains("\"observationsMissingCriteriaReference\",\"4\""));
-    String after =
-        Files.readString(reports.resolve(BackfillQdmObservationIdsChangeUnit.AFTER_REPORT));
-    assertFalse(after.contains(measure.get("_id").toString()));
-    assertTrue(after.contains(unresolved.get("_id").toString()));
-    assertTrue(after.contains("\"affectedMeasures\",\"1\""));
-    assertTrue(after.contains("\"affectedTestCases\",\"1\""));
-    assertTrue(after.contains("\"affectedObservations\",\"2\""));
-  }
-
-  @Test
-  void reportFailurePreventsAnyDatabaseWrites() throws IOException {
-    Path file = Files.createFile(reports.resolve("not-a-directory"));
-    environment.setProperty(BackfillQdmObservationIdsChangeUnit.REPORT_DIRECTORY, file.toString());
-    assertThrows(UncheckedIOException.class, () -> migration.execute(template, environment));
-    verify(template, never()).stream(any(Query.class), eq(Document.class), anyString());
-    verify(template, never()).insert(any(Document.class), anyString());
-    verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
+    migration.execute(template);
+    String logged = output.getOut();
+    assertTrue(logged.contains("MAT-10601 before affected measures: 2"));
+    assertTrue(logged.contains("MAT-10601 after affected measures: 1"));
+    assertFalse(logged.contains("Measure, \"quoted\""));
+    assertFalse(logged.contains("=Unresolved"));
+    assertFalse(logged.contains("affectedObservations="));
   }
 
   private Document executeAndGetChanges() {
@@ -150,7 +117,7 @@ class BackfillQdmObservationIdsChangeUnitTest {
         .thenAnswer(invocation -> Stream.of(measure));
     when(template.updateFirst(any(Query.class), any(Update.class), eq("measure")))
         .thenReturn(UpdateResult.acknowledged(1, 1L, null));
-    migration.execute(template, environment);
+    migration.execute(template);
     ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
     verify(template).updateFirst(any(Query.class), update.capture(), eq("measure"));
     return update.getValue().getUpdateObject().get("$set", Document.class);
@@ -185,7 +152,7 @@ class BackfillQdmObservationIdsChangeUnitTest {
   }
 
   @Test
-  void mapsCvAndStratificationObservations() throws IOException {
+  void mapsCvAndStratificationObservations() {
     measure.put("scoring", "Continuous Variable");
     group.put(
         "populations", List.of(new Document("_id", "mp").append("name", "MEASURE_POPULATION")));
@@ -212,11 +179,24 @@ class BackfillQdmObservationIdsChangeUnitTest {
         changes.get(
             "testCases.0.groupPopulations.0.stratificationValues.0.populationValues.0._id"));
     assertEquals(2, changes.size());
-    String before =
-        Files.readString(reports.resolve(BackfillQdmObservationIdsChangeUnit.BEFORE_REPORT));
-    assertTrue(before.contains("\"affectedObservations\",\"2\""));
-    assertTrue(before.contains("\"observationsMissingId\",\"1\""));
-    assertTrue(before.contains("\"observationsMissingCriteriaReference\",\"1\""));
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void countsMeasureWithOnlyAffectedStratification(CapturedOutput output) {
+    testGroup.put("populationValues", List.of());
+    testGroup.put(
+        "stratificationValues",
+        List.of(
+            new Document(
+                "populationValues", List.of(new Document("name", "DENOMINATOR_OBSERVATION")))));
+    when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
+        .thenAnswer(invocation -> Stream.of(measure));
+
+    migration.execute(template);
+
+    assertTrue(output.getOut().contains("MAT-10601 before affected measures: 1"));
+    assertTrue(output.getOut().contains("MAT-10601 after affected measures: 1"));
   }
 
   @Test
@@ -262,7 +242,7 @@ class BackfillQdmObservationIdsChangeUnitTest {
     when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
         .thenAnswer(invocation -> Stream.of(measure));
 
-    migration.execute(template, environment);
+    migration.execute(template);
 
     verify(template, never()).insert(any(Document.class), anyString());
     verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
@@ -273,16 +253,17 @@ class BackfillQdmObservationIdsChangeUnitTest {
     group.put("scoring", "Continuous Variable");
     when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
         .thenAnswer(invocation -> Stream.of(measure));
-    migration.execute(template, environment);
+    migration.execute(template);
     group.remove("scoring");
     measure.put("groups", List.of(group, new Document(group)));
-    migration.execute(template, environment);
+    migration.execute(template);
     verify(template, never()).insert(any(Document.class), anyString());
     verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
   }
 
   @Test
-  void reportsAndSkipsMissingOrUnrecognizedEmbeddedValues() throws IOException {
+  @ExtendWith(OutputCaptureExtension.class)
+  void reportsAndSkipsMissingOrUnrecognizedEmbeddedValues(CapturedOutput output) {
     Document emptyMeasure = new Document("_id", new ObjectId());
     measure.put(
         "testCases",
@@ -299,12 +280,9 @@ class BackfillQdmObservationIdsChangeUnitTest {
     when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
         .thenAnswer(invocation -> Stream.of(emptyMeasure, measure));
 
-    migration.execute(template, environment);
+    migration.execute(template);
 
-    String before =
-        Files.readString(reports.resolve(BackfillQdmObservationIdsChangeUnit.BEFORE_REPORT));
-    assertTrue(before.contains("\"scannedMeasures\",\"2\""));
-    assertTrue(before.contains("\"affectedObservations\",\"0\""));
+    assertTrue(output.getOut().contains("MAT-10601 before affected measures: 0"));
     verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
   }
 
@@ -313,7 +291,7 @@ class BackfillQdmObservationIdsChangeUnitTest {
     testGroup.put("stratificationValues", List.of("invalid"));
     when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
         .thenAnswer(invocation -> Stream.of(measure));
-    assertThrows(IllegalStateException.class, () -> migration.execute(template, environment));
+    assertThrows(IllegalStateException.class, () -> migration.execute(template));
     verify(template, never()).insert(any(Document.class), anyString());
     verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
   }
@@ -326,7 +304,7 @@ class BackfillQdmObservationIdsChangeUnitTest {
             new Document("criteriaReference", "den"), new Document("criteriaReference", "den")));
     when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
         .thenAnswer(invocation -> Stream.of(measure));
-    migration.execute(template, environment);
+    migration.execute(template);
     verify(template, never()).insert(any(Document.class), anyString());
     verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
     testGroup.put(
@@ -337,7 +315,7 @@ class BackfillQdmObservationIdsChangeUnitTest {
                 .append("criteriaReference", "den")));
     when(template.stream(any(Query.class), eq(Document.class), eq("measure")))
         .thenAnswer(invocation -> Stream.of(measure));
-    migration.execute(template, environment);
+    migration.execute(template);
     verify(template, never()).updateFirst(any(Query.class), any(Update.class), anyString());
   }
 
@@ -347,7 +325,7 @@ class BackfillQdmObservationIdsChangeUnitTest {
         .thenAnswer(invocation -> Stream.of(measure));
     when(template.updateFirst(any(Query.class), any(Update.class), eq("measure")))
         .thenReturn(UpdateResult.acknowledged(0, 0L, null));
-    assertThrows(IllegalStateException.class, () -> migration.execute(template, environment));
+    assertThrows(IllegalStateException.class, () -> migration.execute(template));
     verify(template).insert(any(Document.class), eq(BackfillQdmObservationIdsChangeUnit.BACKUPS));
   }
 
@@ -464,7 +442,8 @@ class BackfillQdmObservationIdsChangeUnitTest {
 
   @Test
   @EnabledIfEnvironmentVariable(named = "QDM_MIGRATION_TEST_URI", matches = ".+")
-  void validatesRealMongoUpdatesIdempotencyAndRollback() throws IOException {
+  @ExtendWith(OutputCaptureExtension.class)
+  void validatesRealMongoUpdatesIdempotencyAndRollback(CapturedOutput output) {
     String database = "qdm_migration_test_" + new ObjectId().toHexString();
     try (var client = MongoClients.create(System.getenv("QDM_MIGRATION_TEST_URI"))) {
       MongoTemplate mongo = new MongoTemplate(client, database);
@@ -474,21 +453,15 @@ class BackfillQdmObservationIdsChangeUnitTest {
             new Document(measure).append("_id", new ObjectId()).append("model", "QI-Core v4.1.1");
         mongo.insert(qiCore, "measure");
         Document original = mongo.findById(measure.get("_id"), Document.class, "measure");
-        migration.execute(mongo, environment);
-        String before =
-            Files.readString(reports.resolve(BackfillQdmObservationIdsChangeUnit.BEFORE_REPORT));
-        String after =
-            Files.readString(reports.resolve(BackfillQdmObservationIdsChangeUnit.AFTER_REPORT));
-        assertTrue(before.contains("\"affectedMeasures\",\"1\""));
-        assertTrue(before.contains("\"affectedObservations\",\"2\""));
-        assertTrue(after.contains("\"affectedMeasures\",\"0\""));
-        assertTrue(after.contains("\"affectedObservations\",\"0\""));
+        migration.execute(mongo);
+        assertTrue(output.getOut().contains("MAT-10601 before affected measures: 1"));
+        assertTrue(output.getOut().contains("MAT-10601 after affected measures: 0"));
         assertEquals(qiCore, mongo.findById(qiCore.get("_id"), Document.class, "measure"));
         Document updated = mongo.findById(measure.get("_id"), Document.class, "measure");
         assertNotEquals(original.get("testCases"), updated.get("testCases"));
         assertEquals(
             1, mongo.getCollection(BackfillQdmObservationIdsChangeUnit.BACKUPS).countDocuments());
-        migration.execute(mongo, environment);
+        migration.execute(mongo);
         assertEquals(updated, mongo.findById(measure.get("_id"), Document.class, "measure"));
         migration.rollback(mongo);
         assertEquals(original, mongo.findById(measure.get("_id"), Document.class, "measure"));
