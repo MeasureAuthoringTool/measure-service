@@ -1,10 +1,17 @@
 package cms.gov.madie.measure.resources;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.security.Principal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletionException;
+import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import cms.gov.madie.measure.clients.UserServiceClient;
 import cms.gov.madie.measure.config.security.RoleConstants;
@@ -19,6 +26,7 @@ import cms.gov.madie.measure.services.ExportService;
 import cms.gov.madie.measure.services.MeasureService;
 import cms.gov.madie.measure.services.QrdaExportJobService;
 import gov.cms.madie.models.common.ActionType;
+import gov.cms.madie.models.dto.TestCaseExportMetaData;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -30,6 +38,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 import cms.gov.madie.measure.exceptions.ResourceNotFoundException;
 import cms.gov.madie.measure.repositories.MeasureRepository;
@@ -147,6 +157,11 @@ public class ExportController {
           ActionType.EXPORTED_TESTCASES,
           username,
           buildExportActionMessage(exportType, username, accessToken));
+      findExportedTestCaseIds(exportResponse, testCaseId)
+          .forEach(
+              id ->
+                  actionLogService.logTestCaseAction(
+                      id, ActionType.EXPORTED, username, measureId, exportType));
     } else if (statusCode == 206) {
       log.warn(
           "Partial export for measure [{}] by user [{}]. Some test cases could not be exported.",
@@ -158,6 +173,11 @@ public class ExportController {
           ActionType.EXPORTED_TESTCASES,
           username,
           buildExportActionMessage(exportType, username, accessToken));
+      findExportedTestCaseIds(exportResponse, testCaseId)
+          .forEach(
+              id ->
+                  actionLogService.logTestCaseAction(
+                      id, ActionType.EXPORTED, username, measureId, exportType));
     } else {
       log.error(
           "Failed to export test cases for measure [{}] by user [{}]. Status: [{}]",
@@ -167,6 +187,33 @@ public class ExportController {
     }
 
     return exportResponse;
+  }
+
+  private List<String> findExportedTestCaseIds(
+      ResponseEntity<byte[]> exportResponse, List<String> requestedTestCaseIds) {
+    if (exportResponse.getBody() == null) {
+      return List.of();
+    }
+
+    try (ZipInputStream zipInputStream =
+        new ZipInputStream(new ByteArrayInputStream(exportResponse.getBody()))) {
+      ZipEntry entry;
+      while ((entry = zipInputStream.getNextEntry()) != null) {
+        if (".madie".equals(entry.getName())) {
+          Set<String> requestedIds = requestedTestCaseIds.stream().collect(Collectors.toSet());
+          TestCaseExportMetaData[] metadata =
+              new ObjectMapper()
+                  .readValue(zipInputStream.readAllBytes(), TestCaseExportMetaData[].class);
+          return Arrays.stream(metadata)
+              .map(item -> item == null ? null : item.getTestCaseId())
+              .filter(requestedIds::contains)
+              .toList();
+        }
+      }
+    } catch (IOException | JacksonException exception) {
+      log.error("Unable to determine test cases included in partial export", exception);
+    }
+    return List.of();
   }
 
   /**
