@@ -12,13 +12,17 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
@@ -28,6 +32,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 @ExtendWith(MockitoExtension.class)
 class ElmTranslatorClientTest {
@@ -87,6 +96,34 @@ class ElmTranslatorClientTest {
         .thenReturn(ResponseEntity.ok(elmJson));
     ElmJson output = elmTranslatorClient.getElmJson("TEST_CQL", "QDM v5.6");
     assertThat(output, is(equalTo(elmJson)));
+  }
+
+  @Test
+  void sendsCompleteCqlAsUtf8() {
+    // given
+    String cql = "// \u201cDose\u201d: \u00bd tablet\ndefine Complete: true\n";
+    byte[] expectedBody = cql.getBytes(StandardCharsets.UTF_8);
+    RestTemplate restTemplate =
+        new ElmTranslatorClientConfig()
+            .elmTranslatorRestTemplate(
+                (request, body, execution) -> execution.execute(request, body));
+    MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+    ElmTranslatorClient client = new ElmTranslatorClient(elmTranslatorClientConfig, restTemplate);
+    server
+        .expect(requestTo("http://test/cql/translator/cql?checkContext=true&errorSeverity=Info"))
+        .andExpect(method(HttpMethod.PUT))
+        .andExpect(
+            content().contentType(new MediaType(MediaType.TEXT_PLAIN, StandardCharsets.UTF_8)))
+        .andExpect(header(HttpHeaders.CONTENT_LENGTH, Integer.toString(expectedBody.length)))
+        .andExpect(content().bytes(expectedBody))
+        .andRespond(withSuccess("{\"json\":\"{}\"}", MediaType.APPLICATION_JSON));
+
+    // when
+    ElmJson result = client.getElmJson(cql, ModelType.QI_CORE.getValue());
+
+    // then
+    server.verify();
+    assertEquals("{}", result.getJson());
   }
 
   @Test
