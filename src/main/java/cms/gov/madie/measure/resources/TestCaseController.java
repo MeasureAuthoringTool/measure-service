@@ -456,9 +456,14 @@ public class TestCaseController {
         sourceMeasure.getTestCases().stream()
             .filter(stc -> testCaseIds.stream().anyMatch(stc.getId()::equalsIgnoreCase))
             .toList();
+    String username = principal.getName().toLowerCase();
     CopyTestCaseResult result =
         testCaseService.copyTestCasesToMeasure(
-            targetMeasureId, sourceTestCases, principal.getName().toLowerCase(), accessToken);
+            targetMeasureId,
+            sourceTestCases,
+            sourceMeasure.getMeasureName(),
+            username,
+            accessToken);
 
     return ResponseEntity.ok(result);
   }

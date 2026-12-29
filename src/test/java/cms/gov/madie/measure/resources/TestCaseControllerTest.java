@@ -1,5 +1,6 @@
 package cms.gov.madie.measure.resources;
 
+import cms.gov.madie.measure.dto.CopyTestCaseResult;
 import cms.gov.madie.measure.exceptions.ResourceNotFoundException;
 import cms.gov.madie.measure.locks.TestCaseLock;
 import cms.gov.madie.measure.repositories.MeasureRepository;
@@ -303,6 +304,89 @@ public class TestCaseControllerTest {
                 "testTestCaseId",
                 "TOKEN",
                 principal));
+  }
+
+  @Test
+  void copyTestCasesLogsCopiedFromHistoryForSuccessfulCopies() {
+    TestCase sourceCase1 = testCase.toBuilder().id("source-1").title("One").build();
+    TestCase sourceCase2 = testCase.toBuilder().id("source-2").title("Two").build();
+    TestCase sourceCase3 = testCase.toBuilder().id("source-3").title("Three").build();
+    Measure sourceMeasure =
+        measure.toBuilder()
+            .measureName("Source Measure")
+            .testCases(List.of(sourceCase1, sourceCase2, sourceCase3))
+            .build();
+    Measure targetMeasure = measure.toBuilder().id("target-measure").build();
+    TestCase copiedCase1 = sourceCase1.toBuilder().id("copied-1").build();
+    TestCase copiedCase2 = sourceCase2.toBuilder().id("copied-2").build();
+    CopyTestCaseResult copyResult =
+        CopyTestCaseResult.builder()
+            .copiedTestCases(List.of(copiedCase1, copiedCase2))
+            .failedTestCases(List.of(sourceCase3))
+            .didClearExpectedValues(false)
+            .build();
+    Principal principal = mock(Principal.class);
+    when(principal.getName()).thenReturn("TEST.USER");
+    when(measureService.findMeasureById(sourceMeasure.getId())).thenReturn(sourceMeasure);
+    when(measureService.findMeasureById(targetMeasure.getId())).thenReturn(targetMeasure);
+    when(testCaseService.copyTestCasesToMeasure(
+            targetMeasure.getId(),
+            List.of(sourceCase1, sourceCase2, sourceCase3),
+            sourceMeasure.getMeasureName(),
+            "test.user",
+            "TOKEN"))
+        .thenReturn(copyResult);
+
+    ResponseEntity<CopyTestCaseResult> response =
+        controller.copyTestCasesToMeasure(
+            sourceMeasure.getId(),
+            targetMeasure.getId(),
+            List.of(sourceCase1.getId(), sourceCase2.getId(), sourceCase3.getId()),
+            principal,
+            "TOKEN");
+
+    assertSame(copyResult, response.getBody());
+    verify(testCaseService)
+        .copyTestCasesToMeasure(
+            targetMeasure.getId(),
+            List.of(sourceCase1, sourceCase2, sourceCase3),
+            sourceMeasure.getMeasureName(),
+            "test.user",
+            "TOKEN");
+    verifyNoInteractions(actionLogService);
+  }
+
+  @Test
+  void copyTestCasesDoesNotLogHistoryWhenNoCopiesSucceed() {
+    TestCase sourceCase = testCase.toBuilder().id("source-1").build();
+    Measure sourceMeasure =
+        measure.toBuilder().measureName("Source Measure").testCases(List.of(sourceCase)).build();
+    Measure targetMeasure = measure.toBuilder().id("target-measure").build();
+    Principal principal = mock(Principal.class);
+    when(principal.getName()).thenReturn("test.user");
+    when(measureService.findMeasureById(sourceMeasure.getId())).thenReturn(sourceMeasure);
+    when(measureService.findMeasureById(targetMeasure.getId())).thenReturn(targetMeasure);
+    when(testCaseService.copyTestCasesToMeasure(
+            targetMeasure.getId(),
+            List.of(sourceCase),
+            sourceMeasure.getMeasureName(),
+            "test.user",
+            "TOKEN"))
+        .thenReturn(
+            CopyTestCaseResult.builder()
+                .copiedTestCases(List.of())
+                .failedTestCases(List.of(sourceCase))
+                .didClearExpectedValues(false)
+                .build());
+
+    controller.copyTestCasesToMeasure(
+        sourceMeasure.getId(),
+        targetMeasure.getId(),
+        List.of(sourceCase.getId()),
+        principal,
+        "TOKEN");
+
+    verifyNoInteractions(actionLogService);
   }
 
   @Test
